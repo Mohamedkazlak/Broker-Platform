@@ -224,6 +224,22 @@ export const adminService = {
     return data.data;
   },
 
+  /**
+   * Finish a paid session flagged for review (never buys or refunds), attach
+   * on Render if missing, and mark the domain active once Render is verified
+   * and the site answers over HTTPS.
+   */
+  async recheckDomain(target: {
+    brokerId: string | null;
+    sessionId: string | null;
+  }): Promise<DomainIssue & { active: boolean; message: string | null }> {
+    const { data } = await api.post("/admin/domains/recheck", {
+      brokerId: target.brokerId ?? undefined,
+      sessionId: target.sessionId ?? undefined,
+    });
+    return data.data;
+  },
+
   async markDomainResolved(brokerId: string): Promise<DomainIssue> {
     const { data } = await api.post(`/admin/domains/${brokerId}/mark-resolved`);
     return data.data;

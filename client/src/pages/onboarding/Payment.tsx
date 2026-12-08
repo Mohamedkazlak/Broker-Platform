@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
+  AlertTriangle,
   CheckCircle2,
   Clock,
   CreditCard,
@@ -45,6 +46,8 @@ import {
   getReachiClaimToken,
   pollPaymentStatus,
   saveReachiClaimToken,
+  type DomainPhase,
+  type PaymentStatusPayload,
 } from "@/lib/reachiPayment";
 
 interface OrderSummary {
@@ -59,6 +62,21 @@ interface OrderSummary {
 }
 
 type PaymentMethod = "card" | "instapay" | null;
+
+/** Shown instead of the pay form once a custom-domain payment is confirmed. */
+interface DomainScreen {
+  kind: "connecting" | "attention";
+  domain: string | null;
+  /** The broker account exists, so the dashboard is usable meanwhile. */
+  hasAccount: boolean;
+}
+
+const CONNECTING_DOMAIN_STATUSES = new Set([
+  "registering",
+  "dns_pending",
+  "attaching",
+  "verifying",
+]);
 
 const POLL_MS = 4000;
 // Bounded, not infinite — if the payment_sessions tracking row never flips
@@ -104,13 +122,22 @@ export default function Payment() {
   // actually confirms payment, since only the webhook is authoritative.
   const returnStatus = useRef(searchParams.get("status")).current;
   const isReturningFromGateway = returnStatus !== null;
+  // A reload (or coming back later in the same tab) strips the gateway query
+  // params, but the claim token survives in sessionStorage: check that order
+  // first so a paid customer never lands on the pay form again.
+  const resumingFromToken = useRef(
+    !isReturningFromGateway && !!getReachiClaimToken(),
+  ).current;
+  const isCheckingPayment = isReturningFromGateway || resumingFromToken;
 
   const [isLoading, setIsLoading] = useState(true);
   const [summary, setSummary] = useState<OrderSummary | null>(null);
   const [currentPackage, setCurrentPackage] = useState<string | null>(null);
   const [method, setMethod] = useState<PaymentMethod>(null);
   const [processing, setProcessing] = useState(false);
-  const [confirming, setConfirming] = useState(isReturningFromGateway);
+  const [confirming, setConfirming] = useState(isCheckingPayment);
+  const [domainScreen, setDomainScreen] = useState<DomainScreen | null>(null);
+  const [pollNonce, setPollNonce] = useState(0);
   const [domainSetup, setDomainSetup] = useState(false);
   const [failed, setFailed] = useState(false);
   const [domainFailed, setDomainFailed] = useState(false);
@@ -135,7 +162,7 @@ export default function Payment() {
 
   // Poll payment status by claim token once we're back from the gateway.
   useEffect(() => {
-    if (!isReturningFromGateway || paymentSuccess) return;
+    if (!isCheckingPayment || paymentSuccess) return;
 
     const claimToken = getReachiClaimToken();
     if (!claimToken) {
@@ -162,7 +189,11 @@ export default function Payment() {
     let attempts = 0;
     let sawDomainProcessing = false;
 
-    const resolveSuccess = async (subdomain: string | null) => {
+    const resolveSuccess = async (
+      subdomain: string | null,
+      domainPhase?: DomainPhase | null,
+      customDomain?: string | null,
+    ) => {
       if (subdomain) {
         sessionStorage.setItem("broker_subdomain", subdomain);
       }
@@ -178,6 +209,17 @@ export default function Payment() {
       }
       if (!isPlanChange && !renewal) markPostPaymentPending();
       setConfirming(false);
+
+      // Account is live but the custom domain isn't yet: say so instead of
+      // dropping them on a dashboard whose domain doesn't load.
+      if (domainPhase === "connecting" || domainPhase === "attention") {
+        setDomainScreen({
+          kind: domainPhase,
+          domain: customDomain ?? null,
+          hasAccount: true,
+        });
+        return;
+      }
 
       // After a custom-domain job finishes, land in the dashboard without
       // requiring a refresh or an extra click.
@@ -198,6 +240,17 @@ export default function Payment() {
       setPaymentSuccess(true);
     };
 
+    const applyHandOffSession = async (
+      session: PaymentStatusPayload["session"],
+    ) => {
+      if (session?.access_token && session?.refresh_token) {
+        await supabase.auth.setSession({
+          access_token: session.access_token,
+          refresh_token: session.refresh_token,
+        });
+      }
+    };
+
     const poll = async () => {
       try {
         const payload = await pollPaymentStatus(claimToken);
@@ -205,13 +258,35 @@ export default function Payment() {
         setPollError(false);
 
         if (payload.status === "completed") {
-          if (payload.session?.access_token && payload.session?.refresh_token) {
-            await supabase.auth.setSession({
-              access_token: payload.session.access_token,
-              refresh_token: payload.session.refresh_token,
-            });
+          await applyHandOffSession(payload.session);
+          await resolveSuccess(
+            payload.subdomain,
+            payload.domainPhase,
+            payload.customDomain,
+          );
+          return;
+        }
+
+        if (payload.status === "needs_attention") {
+          // Paid, and the domain is ours — an admin finishes the setup. Never
+          // send them back to pay.
+          await applyHandOffSession(payload.session);
+          if (payload.subdomain) {
+            await resolveSuccess(
+              payload.subdomain,
+              "attention",
+              payload.customDomain,
+            );
+            return;
           }
-          await resolveSuccess(payload.subdomain);
+          // No account yet: keep the claim token so "Check again" (or a
+          // reload) picks up the account once the admin re-check creates it.
+          setConfirming(false);
+          setDomainScreen({
+            kind: "attention",
+            domain: payload.customDomain ?? null,
+            hasAccount: false,
+          });
           return;
         }
 
@@ -223,11 +298,22 @@ export default function Payment() {
           setDomainSetup(true);
           attempts += 1;
           if (attempts >= MAX_POLL_ATTEMPTS) {
+            // Payment is confirmed; only the domain side is slow.
             setConfirming(false);
-            setStuck(true);
+            setDomainScreen({
+              kind: "connecting",
+              domain: payload.customDomain ?? null,
+              hasAccount: false,
+            });
             return;
           }
           timer = setTimeout(poll, POLL_MS);
+          return;
+        }
+
+        if (resumingFromToken && payload.status === "pending") {
+          // Left the gateway without paying — show the order as normal.
+          setConfirming(false);
           return;
         }
 
@@ -302,7 +388,8 @@ export default function Payment() {
       if (timer) clearTimeout(timer);
     };
   }, [
-    isReturningFromGateway,
+    isCheckingPayment,
+    resumingFromToken,
     returnStatus,
     paymentSuccess,
     isPlanChange,
@@ -310,6 +397,7 @@ export default function Payment() {
     brokerId,
     i18n.language,
     navigate,
+    pollNonce,
   ]);
 
   useEffect(() => {
@@ -321,7 +409,8 @@ export default function Payment() {
       isPostPaymentPending() ||
       confirming ||
       stuck ||
-      domainFailed
+      domainFailed ||
+      domainScreen
     )
       return;
 
@@ -380,6 +469,39 @@ export default function Payment() {
           return;
         }
 
+        // Already paid for a custom domain that isn't live yet (e.g. opened
+        // /payment on another tab or device): show its status, not the form.
+        if (!isPlanChange && !isRenewal) {
+          try {
+            const { data: brokerRes } = await api.get(`/brokers/${brokerId}`);
+            const b = brokerRes?.data;
+            const domainStatus: string | null = b?.domain_status ?? null;
+            if (
+              b?.subscription_status === "active" &&
+              b?.domain_type === "custom" &&
+              b?.custom_domain &&
+              domainStatus &&
+              domainStatus !== "active"
+            ) {
+              if (!active) return;
+              if (b.subdomain) {
+                sessionStorage.setItem("broker_subdomain", b.subdomain);
+              }
+              setDomainScreen({
+                kind: CONNECTING_DOMAIN_STATUSES.has(domainStatus)
+                  ? "connecting"
+                  : "attention",
+                domain: b.custom_domain,
+                hasAccount: true,
+              });
+              setIsLoading(false);
+              return;
+            }
+          } catch (brokerCheckErr) {
+            console.error("Broker domain check failed:", brokerCheckErr);
+          }
+        }
+
         // With a plan change in flight the quote is for the plan they're
         // moving to; the server re-validates and re-prices it either way.
         const { data } = await api.get(`/brokers/${brokerId}/order-summary`, {
@@ -415,12 +537,14 @@ export default function Payment() {
   }, [
     isDraftFlow,
     isPlanChange,
+    isRenewal,
     planChange,
     brokerId,
     paymentSuccess,
     confirming,
     stuck,
     domainFailed,
+    domainScreen,
     navigate,
     t,
     toast,
@@ -533,13 +657,11 @@ export default function Payment() {
     }
   };
 
-  if (isLoading && !confirming) {
-    return (
-      <div className="flex min-h-[60vh] items-center justify-center">
-        <Loader2 className="w-8 h-8 animate-spin text-primary" />
-      </div>
-    );
-  }
+  const checkAgain = () => {
+    setDomainScreen(null);
+    setConfirming(true);
+    setPollNonce((n) => n + 1);
+  };
 
   if (confirming) {
     return (
@@ -566,6 +688,79 @@ export default function Payment() {
                 <p className="text-sm text-destructive">
                   {t("payment.confirming.pollError")}
                 </p>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+    );
+  }
+
+  if (domainScreen) {
+    const isAttention = domainScreen.kind === "attention";
+    const domain =
+      domainScreen.domain || t("payment.domainStatus.yourDomain");
+    return (
+      <div className="min-h-screen bg-background py-20 px-4">
+        <div className="container mx-auto max-w-lg">
+          <Card className="shadow-lg">
+            <CardContent className="pt-10 pb-8 text-center space-y-6">
+              <div
+                className={`mx-auto flex h-16 w-16 items-center justify-center rounded-full ${
+                  isAttention ? "bg-amber-100" : "bg-primary/10"
+                }`}
+              >
+                {isAttention ? (
+                  <AlertTriangle className="h-8 w-8 text-amber-600" />
+                ) : (
+                  <Globe className="h-8 w-8 text-primary" />
+                )}
+              </div>
+              <div className="space-y-2">
+                <p className="flex items-center justify-center gap-1.5 text-sm font-medium text-emerald-600">
+                  <CheckCircle2 className="h-4 w-4" />
+                  {t("payment.domainStatus.paymentConfirmed")}
+                </p>
+                <h1 className="font-display text-3xl font-bold">
+                  {isAttention
+                    ? t("payment.domainStatus.attention.heading")
+                    : t("payment.domainStatus.connecting.heading")}
+                </h1>
+                <p className="text-muted-foreground">
+                  {isAttention
+                    ? t("payment.domainStatus.attention.description", {
+                        domain,
+                      })
+                    : t("payment.domainStatus.connecting.description", {
+                        domain,
+                      })}
+                </p>
+                <p className="text-sm text-muted-foreground">
+                  {domainScreen.hasAccount
+                    ? t("payment.domainStatus.accountReady")
+                    : isAttention
+                      ? t("payment.domainStatus.attention.noAccount")
+                      : t("payment.domainStatus.connecting.noAccount")}
+                </p>
+              </div>
+              {domainScreen.hasAccount ? (
+                <Button
+                  variant="hero"
+                  size="lg"
+                  className="w-full"
+                  onClick={() => goToDashboard()}
+                >
+                  {t("payment.domainStatus.goToDashboard")}
+                </Button>
+              ) : (
+                <Button
+                  variant="hero"
+                  size="lg"
+                  className="w-full"
+                  onClick={checkAgain}
+                >
+                  {t("payment.domainStatus.checkAgain")}
+                </Button>
               )}
             </CardContent>
           </Card>
@@ -704,6 +899,16 @@ export default function Payment() {
             </CardContent>
           </Card>
         </div>
+      </div>
+    );
+  }
+
+  // After the result screens: they never load the order summary, so a
+  // still-true isLoading here must not hide them behind a spinner.
+  if (isLoading) {
+    return (
+      <div className="flex min-h-[60vh] items-center justify-center">
+        <Loader2 className="w-8 h-8 animate-spin text-primary" />
       </div>
     );
   }

@@ -219,7 +219,7 @@ export const brokerModel = {
     const { data, error } = await supabaseAdmin
       .from("brokers")
       .select(
-        "id, custom_domain, domain_status, domain_dns_attempts, domain_verify_attempts, render_domain_id, domain_last_error",
+        "id, custom_domain, domain_status, domain_dns_attempts, domain_verify_attempts, render_domain_id, domain_last_error, domain_provisioned_at",
       )
       .in("domain_status", ["dns_pending", "attaching", "verifying"]);
 
@@ -236,6 +236,24 @@ export const brokerModel = {
       // attaching: complete interrupted attach; recorded failures are needs_review
       return status === "attaching";
     });
+  },
+
+  /**
+   * Brokers parked on needs_review / failed with a custom domain — the
+   * domainRecheck sweep promotes them to active once Render and HTTPS both
+   * check out (e.g. after an admin fixed DNS / Render by hand).
+   */
+  async findForDomainRecheck() {
+    const { data, error } = await supabaseAdmin
+      .from("brokers")
+      .select(
+        "id, custom_domain, domain_status, render_domain_id, domain_last_error, domain_provisioned_at",
+      )
+      .in("domain_status", ["needs_review", "failed"])
+      .not("custom_domain", "is", null);
+
+    if (error) throw error;
+    return (data ?? []).filter((row) => String(row.custom_domain ?? "").trim());
   },
 
   /**

@@ -130,6 +130,8 @@
     "retryDnsToast": "DNS retry started",
     "retryRenderToast": "Render attach/verify retry started",
     "markResolvedToast": "Domain marked as resolved",
+    "recheckActiveToast": "Domain verified and marked active",
+    "recheckPendingToast": "Re-checked: not live yet. The monitor will keep checking.",
     "refundToast": "Refund and revert started",
     "actionErrorTitle": "Action failed",
     "actionErrorDescription": "Could not complete this domain action. Please try again.",
@@ -140,6 +142,7 @@
     "actions": {
       "retryDns": "Retry DNS",
       "retryRender": "Retry Render",
+      "recheck": "Re-check",
       "markResolved": "Mark resolved",
       "refundRevert": "Refund and revert"
     },
@@ -161,6 +164,7 @@
       "verifying": "Verifying",
       "active": "Active",
       "needs_review": "Needs review",
+      "paid_needs_review": "Paid, setup incomplete",
       "failed": "Failed"
     },
     "refundStatus": {

@@ -42,6 +42,7 @@ import {
   startDomainExpirySync,
   startDomainMonitor,
 } from "./services/domainMonitor.js";
+import { startDomainRecheck } from "./services/domainRecheck.js";
 
 try {
   runStartupEnvChecks();
@@ -259,6 +260,8 @@ app.listen(PORT, "0.0.0.0", () => {
   console.log(`⏱️  Billing monitor started (hourly sweep)`);
   startDomainMonitor();
   console.log(`⏱️  Domain monitor started (15-minute sweep)`);
+  startDomainRecheck();
+  console.log(`⏱️  Domain re-check started (30-minute sweep)`);
   startDomainExpirySync();
   console.log(`⏱️  Domain expiry sync started (daily)`);
 });

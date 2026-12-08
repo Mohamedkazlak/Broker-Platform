@@ -20,9 +20,9 @@ const DNS_ATTEMPT_LIMIT = 5;
  *
  * Status honesty:
  *   registering → dns_pending → attaching → verifying
- * Only domainMonitor.runDomainMonitor may set `active`, and only when Render
- * reports both apex and www as verified (certificate issuance is not a
- * separate API field — see isRenderDomainReady).
+ * Only domainRecheck.recheckBrokerDomain (monitor sweep / admin Re-check) sets
+ * `active` automatically, and only when Render reports both apex and www as
+ * verified and the site answers over HTTPS.
  *
  * DNS failures stay on dns_pending and are retried by the monitor (counted in
  * domain_dns_attempts; needs_review + admin alert after 5). Render attach
@@ -95,29 +95,80 @@ export async function provisionCustomDomain(
       await brokerModel.update(brokerId, { domain_status: "dns_pending" });
     }
 
-    await ensureDomainDns(domain);
-    await attachDomainOnRender(brokerId, domain, label);
-
-    console.log(`${label} attached; waiting for Render verification`);
+    await ensureDnsAndAttach(brokerId, domain, label);
   } catch (err) {
-    if (err?.dnsRetryable) {
-      await handleDnsFailure(brokerId, domain, err, label);
+    await handlePipelineFailure(brokerId, domain, err, label);
+  }
+}
+
+/**
+ * DNS + Render for a domain we already own at name.com (card checkout
+ * fulfillment, admin re-check). Never calls registerDomain, so it can't buy
+ * the name a second time. Same never-throws contract as provisionCustomDomain.
+ *
+ * @param {string} brokerId
+ * @param {string} domain
+ */
+export async function connectRegisteredDomain(brokerId, domain) {
+  const label = `[domain-provisioning] connect broker=${brokerId} domain=${domain}`;
+
+  try {
+    const existing = await brokerModel.findById(brokerId);
+    if (existing?.domain_status === "active") {
+      console.log(`${label} already active, skipping`);
       return;
     }
 
-    const message = err?.message || String(err);
-    console.error(`${label} failed:`, err);
-    try {
-      await brokerModel.update(brokerId, {
-        domain_status: "needs_review",
-        domain_last_error: message,
-      });
-      alertAdmins(
-        `domain needs_review broker=${brokerId} domain=${domain}: ${message}`,
-      );
-    } catch (updateErr) {
-      console.error(`${label} failed to persist needs_review:`, updateErr);
-    }
+    assertRenderCnameConfigured();
+
+    await brokerModel.update(brokerId, {
+      domain_status: "dns_pending",
+      domain_last_error: null,
+    });
+
+    await ensureDnsAndAttach(brokerId, domain, label);
+  } catch (err) {
+    await handlePipelineFailure(brokerId, domain, err, label);
+  }
+}
+
+/**
+ * Render attach does not depend on DNS, so it runs even when the name.com
+ * records fail; the DNS error is rethrown afterwards so the monitor retries
+ * it (re-attaching is idempotent).
+ */
+async function ensureDnsAndAttach(brokerId, domain, label) {
+  let dnsError = null;
+  try {
+    await ensureDomainDns(domain);
+  } catch (err) {
+    dnsError = err;
+  }
+
+  await attachDomainOnRender(brokerId, domain, label);
+
+  if (dnsError) throw dnsError;
+  console.log(`${label} attached; waiting for Render verification`);
+}
+
+async function handlePipelineFailure(brokerId, domain, err, label) {
+  if (err?.dnsRetryable) {
+    await handleDnsFailure(brokerId, domain, err, label);
+    return;
+  }
+
+  const message = err?.message || String(err);
+  console.error(`${label} failed:`, err);
+  try {
+    await brokerModel.update(brokerId, {
+      domain_status: "needs_review",
+      domain_last_error: message,
+    });
+    alertAdmins(
+      `domain needs_review broker=${brokerId} domain=${domain}: ${message}`,
+    );
+  } catch (updateErr) {
+    console.error(`${label} failed to persist needs_review:`, updateErr);
   }
 }
 

@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Loader2, RotateCcw, CheckCircle2, Undo2 } from "lucide-react";
+import {
+  Loader2,
+  RotateCcw,
+  CheckCircle2,
+  Undo2,
+  SearchCheck,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
@@ -104,6 +110,38 @@ export default function AdminDomains() {
     }
   };
 
+  const runRecheck = async (row: DomainIssue) => {
+    if (!row.brokerId && !row.sessionId) return;
+    const key = `${rowKey(row)}:recheck`;
+    setActionKey(key);
+    try {
+      const result = await adminService.recheckDomain({
+        brokerId: row.brokerId,
+        sessionId: row.sessionId,
+      });
+      toast(
+        result.active
+          ? { title: t("domains.recheckActiveToast") }
+          : {
+              title: t("domains.recheckPendingToast"),
+              description: result.message ?? undefined,
+            },
+      );
+      await load();
+    } catch (err) {
+      const serverError = (err as { response?: { data?: { error?: string } } })
+        ?.response?.data?.error;
+      toast({
+        title: t("domains.actionErrorTitle"),
+        description: serverError || t("domains.actionErrorDescription"),
+        variant: "destructive",
+      });
+      await load();
+    } finally {
+      setActionKey(null);
+    }
+  };
+
   const handleRefundConfirm = async () => {
     if (!refundTarget?.brokerId) return;
     const reason = refundReason.trim();
@@ -132,6 +170,14 @@ export default function AdminDomains() {
     const status = row.domainStatus;
     if (status) {
       return t(`domains.status.${status}`, { defaultValue: status });
+    }
+    const noRefund = !row.refundStatus || row.refundStatus === "none";
+    if (
+      noRefund &&
+      (row.fulfillmentStatus === "needs_review" ||
+        row.fulfillmentStatus === "failed")
+    ) {
+      return t("domains.status.paid_needs_review");
     }
     if (row.refundStatus && row.refundStatus !== "none") {
       return t(`domains.refundStatus.${row.refundStatus}`, {
@@ -268,6 +314,23 @@ export default function AdminDomains() {
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex flex-col items-end gap-2">
+                          <Button
+                            size="sm"
+                            variant="default"
+                            disabled={
+                              (!row.brokerId && !row.sessionId) || !!busy
+                            }
+                            onClick={() => runRecheck(row)}
+                          >
+                            {actionKey === `${key}:recheck` ? (
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                              <>
+                                <SearchCheck className="h-3.5 w-3.5 me-1" />
+                                {t("domains.actions.recheck")}
+                              </>
+                            )}
+                          </Button>
                           <Button
                             size="sm"
                             variant="outline"

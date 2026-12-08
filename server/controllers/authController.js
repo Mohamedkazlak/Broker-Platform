@@ -292,12 +292,12 @@ export async function provisionBrokerAccount({
 
     if (signInError) throw signInError;
 
-    const orderSummary = await buildRegistrationOrderSummary(pkg, domainFields);
-
+    // No order re-quote here: after a paid custom-domain buy the name is ours,
+    // so a live name.com availability check would fail and roll back the
+    // account we just created.
     return {
       session: signInData.session,
       broker,
-      orderSummary,
     };
   } catch (error) {
     if (createdAuthUserId) {

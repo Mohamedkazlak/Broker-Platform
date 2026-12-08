@@ -121,6 +121,53 @@ export const paymentModel = {
   },
 
   /**
+   * Atomic claim for resuming a session we already bought the domain for
+   * (admin re-check). Moves any of `fromStatuses` → registering so two
+   * concurrent re-checks can't both activate. Never used to buy.
+   *
+   * @param {string} id
+   * @param {string[]} fromStatuses
+   * @returns {Promise<object|null>} claimed row, or null if not claimable
+   */
+  async claimOwnedDomainFulfillment(id, fromStatuses) {
+    const now = new Date().toISOString();
+    const { data, error } = await supabaseAdmin
+      .from("payment_sessions")
+      .update({
+        domain_fulfillment_status: "registering",
+        updated_at: now,
+      })
+      .eq("id", id)
+      .eq("status", "completed")
+      .eq("refund_status", "none")
+      .in("domain_fulfillment_status", fromStatuses)
+      .select(COLUMNS)
+      .maybeSingle();
+
+    if (error) throw error;
+    return data;
+  },
+
+  /**
+   * Paid sessions where name.com succeeded but a later step failed
+   * (needs_review), plus legacy rows that were marked failed without a
+   * refund ever being requested. Admin Domain issues page.
+   */
+  async findDomainFulfillmentIssues() {
+    const { data, error } = await supabaseAdmin
+      .from("payment_sessions")
+      .select(COLUMNS)
+      .eq("status", "completed")
+      .eq("refund_status", "none")
+      .in("domain_fulfillment_status", ["needs_review", "failed"])
+      .not("requested_custom_domain", "is", null)
+      .order("updated_at", { ascending: false });
+
+    if (error) throw error;
+    return data ?? [];
+  },
+
+  /**
    * Paid custom-domain sessions still not fulfilled, older than `olderThanIso`.
    * Used by the domainMonitor recovery sweep (never buys — only GetDomain).
    */

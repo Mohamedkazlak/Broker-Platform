@@ -130,6 +130,8 @@
     "retryDnsToast": "بدأت إعادة محاولة DNS",
     "retryRenderToast": "بدأت إعادة محاولة ربط/تحقق Render",
     "markResolvedToast": "تم تعليم النطاق كمحلول",
+    "recheckActiveToast": "تم التحقق من النطاق وتفعيله",
+    "recheckPendingToast": "تمت إعادة الفحص: النطاق غير جاهز بعد. ستستمر المراقبة في التحقق.",
     "refundToast": "بدأ الاسترداد والتراجع",
     "actionErrorTitle": "فشلت العملية",
     "actionErrorDescription": "تعذّر إكمال إجراء النطاق. حاول مرة أخرى.",
@@ -140,6 +142,7 @@
     "actions": {
       "retryDns": "إعادة DNS",
       "retryRender": "إعادة Render",
+      "recheck": "إعادة الفحص",
       "markResolved": "تعليم كمحلول",
       "refundRevert": "استرداد وتراجع"
     },
@@ -161,6 +164,7 @@
       "verifying": "جارٍ التحقق",
       "active": "نشط",
       "needs_review": "يحتاج مراجعة",
+      "paid_needs_review": "مدفوع، الإعداد غير مكتمل",
       "failed": "فشل"
     },
     "refundStatus": {

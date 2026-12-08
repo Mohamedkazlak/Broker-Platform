@@ -22,6 +22,7 @@ import {
   retryDns,
   retryRender,
   markDomainResolved,
+  recheckDomain,
   refundAndRevert,
 } from "../controllers/adminDomainController.js";
 
@@ -43,6 +44,7 @@ router.delete("/contact-messages/:id", adminDeleteMessage);
 
 // Domain issues (Phase 5 actions; Phase 6 builds the admin UI)
 router.get("/domains/issues", listDomainIssues);
+router.post("/domains/recheck", recheckDomain);
 router.post("/domains/:brokerId/retry-dns", retryDns);
 router.post("/domains/:brokerId/retry-render", retryRender);
 router.post("/domains/:brokerId/mark-resolved", markDomainResolved);

@@ -1,7 +1,10 @@
 import crypto from "crypto";
 import { brokerModel } from "../models/brokerModel.js";
 import { paymentModel } from "../models/paymentModel.js";
-import { applyPlanChange, resolvePlanChange } from "../services/subscription.js";
+import {
+  applyPlanChange,
+  resolvePlanChange,
+} from "../services/subscription.js";
 import {
   applyLockedDomainQuote,
   isNewCustomDomainPurchase,
@@ -44,21 +47,43 @@ function buildReturnUrl(returnPath) {
   return `${requireAppUrl()}${returnPath}`;
 }
 
+const CONNECTING_DOMAIN_STATUSES = new Set([
+  "registering",
+  "dns_pending",
+  "attaching",
+  "verifying",
+]);
+
 /**
- * Client-facing checkout status. Custom-domain checkouts stay on `processing`
- * until fulfillment finishes (or fails) so Payment.tsx can show
- * "Setting up your domain…".
+ * Client-facing checkout status. Once the payment is confirmed the client
+ * must never be sent back to the pay form:
+ *   processing        paid; domain purchase / account activation running
+ *   completed         paid and the account is active (domainPhase says
+ *                     whether the custom domain is live yet)
+ *   needs_attention   paid and the domain is ours, but setup stopped; an
+ *                     admin finishes it (no refund, no second purchase)
+ *   failed            domain registration failed and the payment is refunded
+ *
+ * domainPhase (custom-domain checkouts only):
+ *   buying | connecting | active | attention
  */
-function toStatusDto(session) {
+export function toStatusDto(session, broker = null) {
   if (!session) return null;
 
   const fulfillment = session.domain_fulfillment_status || "none";
+  const refundRequested =
+    !!session.refund_status && session.refund_status !== "none";
   let status = session.status;
   let failureReason = null;
 
   if (session.status === "completed") {
     if (fulfillment === "pending" || fulfillment === "registering") {
       status = "processing";
+    } else if (
+      fulfillment === "needs_review" ||
+      (fulfillment === "failed" && !refundRequested)
+    ) {
+      status = "needs_attention";
     } else if (fulfillment === "failed") {
       status = "failed";
       failureReason =
@@ -80,7 +105,26 @@ function toStatusDto(session) {
     currency: session.currency,
     failureReason,
     domainFulfillmentStatus: fulfillment,
+    customDomain: session.requested_custom_domain ?? null,
+    domainPhase: domainPhaseFor(status, session, broker),
   };
+}
+
+function domainPhaseFor(status, session, broker) {
+  if (!sessionNeedsDomainFulfillment(session)) return null;
+  if (status === "processing") return "buying";
+  if (status === "needs_attention") return "attention";
+  if (status !== "completed") return null;
+
+  const domainStatus = broker?.domain_status ?? null;
+  if (domainStatus === "active") return "active";
+  if (domainStatus === "needs_review" || domainStatus === "failed") {
+    return "attention";
+  }
+  if (!domainStatus || CONNECTING_DOMAIN_STATUSES.has(domainStatus)) {
+    return "connecting";
+  }
+  return "attention";
 }
 
 function sessionNeedsDomainFulfillment(session) {
@@ -222,23 +266,25 @@ async function checkoutForBroker(req, res, brokerId) {
     throw error;
   }
 
-  const holdExpiresAt =
-    session.expires_at ?? domainLock?.holdExpiresAt ?? null;
+  const holdExpiresAt = session.expires_at ?? domainLock?.holdExpiresAt ?? null;
   await paymentModel.update(created.id, {
     session_id: session.session_id,
     pay_url: session.pay_url,
     expires_at: session.expires_at,
-    ...(domainLock
-      ? { domain_hold_expires_at: holdExpiresAt }
-      : {}),
+    ...(domainLock ? { domain_hold_expires_at: holdExpiresAt } : {}),
   });
 
   res.json({ status: "success", payUrl: session.pay_url, claimToken: token });
 }
 
 async function checkoutForDraft(req, res) {
-  const { formData, package: pkg, packageCategory, domain, returnPath } =
-    req.body ?? {};
+  const {
+    formData,
+    package: pkg,
+    packageCategory,
+    domain,
+    returnPath,
+  } = req.body ?? {};
 
   assertRegistrationFormData(formData);
 
@@ -317,15 +363,12 @@ async function checkoutForDraft(req, res) {
     throw error;
   }
 
-  const holdExpiresAt =
-    session.expires_at ?? domainLock?.holdExpiresAt ?? null;
+  const holdExpiresAt = session.expires_at ?? domainLock?.holdExpiresAt ?? null;
   await paymentModel.update(created.id, {
     session_id: session.session_id,
     pay_url: session.pay_url,
     expires_at: session.expires_at,
-    ...(domainLock
-      ? { domain_hold_expires_at: holdExpiresAt }
-      : {}),
+    ...(domainLock ? { domain_hold_expires_at: holdExpiresAt } : {}),
   });
 
   res.json({ status: "success", payUrl: session.pay_url, claimToken: token });
@@ -354,7 +397,11 @@ async function planChangeFromSession(session) {
 
 function buildLineItems(summary) {
   const items = [
-    { name: summary.planName, quantity: 1, amount: summary.planPrice.toFixed(2) },
+    {
+      name: summary.planName,
+      quantity: 1,
+      amount: summary.planPrice.toFixed(2),
+    },
   ];
   if (summary.customDomain && summary.domainPrice > 0) {
     items.push({
@@ -391,21 +438,30 @@ export const getCheckoutStatus = async (req, res, next) => {
 
     let subdomain = null;
     let authSession = null;
-    const dto = toStatusDto(session);
-
-    // Auth handoff only when fulfillment is done (none = no domain buy,
-    // registered = domain bought + broker activated). Never while processing.
-    const fulfillmentDone =
-      !sessionNeedsDomainFulfillment(session) ||
-      session.domain_fulfillment_status === "registered";
+    let broker = null;
 
     if (session.broker_id) {
-      const broker = await brokerModel.findById(session.broker_id);
+      broker = await brokerModel.findById(session.broker_id).catch((err) => {
+        console.error("Payment status: broker lookup failed:", err);
+        return null;
+      });
       subdomain = broker?.subdomain ?? null;
+    }
 
+    const dto = toStatusDto(session, broker);
+
+    // Auth handoff once the account exists and the job is no longer touching
+    // it: no domain buy, registered, or flagged for admin. Never mid-purchase.
+    const handOffReady =
+      !sessionNeedsDomainFulfillment(session) ||
+      ["registered", "needs_review", "failed"].includes(
+        session.domain_fulfillment_status,
+      );
+
+    if (broker) {
       if (
         session.status === "completed" &&
-        fulfillmentDone &&
+        handOffReady &&
         session.registration_payload
       ) {
         // Draft signup that just got provisioned — hand off a signed-in
@@ -451,7 +507,10 @@ export const handleWebhook = async (req, res) => {
   const rawBody = req.body; // Buffer, thanks to express.raw() on this route
   const signature = req.headers["x-reachi-signature"];
 
-  if (!Buffer.isBuffer(rawBody) || !verifyWebhookSignature(rawBody, signature)) {
+  if (
+    !Buffer.isBuffer(rawBody) ||
+    !verifyWebhookSignature(rawBody, signature)
+  ) {
     return res.status(400).json({ error: "Invalid signature" });
   }
 
@@ -472,7 +531,10 @@ export const handleWebhook = async (req, res) => {
     if (!session) {
       // Nothing we recognize — acknowledge so Reachi doesn't retry forever,
       // but don't pretend anything happened.
-      console.error("Reachi webhook for unknown session:", { session_id, order_id });
+      console.error("Reachi webhook for unknown session:", {
+        session_id,
+        order_id,
+      });
       return res.status(200).json({ received: true });
     }
 
@@ -574,8 +636,7 @@ export const handleWebhook = async (req, res) => {
     }
 
     if (event === "payment.cancelled" || event === "payment.expired") {
-      const status =
-        event === "payment.cancelled" ? "cancelled" : "expired";
+      const status = event === "payment.cancelled" ? "cancelled" : "expired";
       await paymentModel.update(session.id, {
         status,
         ...(session.domain_fulfillment_status === "pending"

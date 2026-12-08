@@ -6,6 +6,11 @@ import {
   ensureDomainDns,
 } from "../services/domainProvisioning.js";
 import { refundAndRevertBroker } from "../services/domainFailure.js";
+import {
+  RESUMABLE_FULFILLMENT_STATUSES,
+  resumeOwnedDomainSession,
+} from "../services/domainFulfillment.js";
+import { recheckBrokerDomain } from "../services/domainRecheck.js";
 
 function adminActor(req) {
   return {
@@ -54,6 +59,29 @@ function toSessionSlice(session) {
   };
 }
 
+/** Issue row for a paid session with no broker row yet. */
+function sessionOnlyBroker(session) {
+  return {
+    id: session.broker_id,
+    platform_name: null,
+    email: null,
+    subdomain: null,
+    custom_domain: session.requested_custom_domain,
+    domain_status: null,
+    domain_last_error: session.refund_reason,
+    domain_dns_attempts: 0,
+    domain_verify_attempts: 0,
+    domain_attempts: 0,
+    name_com_order_id: null,
+    render_domain_id: null,
+    domain_expires_at: null,
+    domain_provisioned_at: null,
+    package: session.package,
+    updated_at: session.updated_at,
+    created_at: session.created_at,
+  };
+}
+
 function toIssueDto(broker, session = null) {
   const sessionSlice = toSessionSlice(session);
   return {
@@ -93,9 +121,10 @@ export const listDomainIssues = async (req, res, next) => {
       Date.now() - DOMAIN_FULFILLMENT_STUCK_MS,
     ).toISOString();
 
-    const [brokers, refundSessions] = await Promise.all([
+    const [brokers, refundSessions, fulfillmentSessions] = await Promise.all([
       brokerModel.findDomainIssues({ olderThanIso }),
       paymentModel.findDomainRefundIssues(),
+      paymentModel.findDomainFulfillmentIssues(),
     ]);
 
     const sessionsByBroker = await paymentModel.findLatestDomainSessionsForBrokers(
@@ -110,7 +139,8 @@ export const listDomainIssues = async (req, res, next) => {
       );
     }
 
-    for (const session of refundSessions) {
+    for (const session of [...refundSessions, ...fulfillmentSessions]) {
+      if (byBrokerId.has(`session:${session.id}`)) continue;
       if (session.broker_id && byBrokerId.has(session.broker_id)) {
         const existing = byBrokerId.get(session.broker_id);
         byBrokerId.set(session.broker_id, {
@@ -124,34 +154,15 @@ export const listDomainIssues = async (req, res, next) => {
 
       let broker = null;
       if (session.broker_id) {
-        broker = await brokerModel.findById(session.broker_id);
+        broker = await brokerModel
+          .findById(session.broker_id)
+          .catch(() => null);
       }
 
       const key = session.broker_id || `session:${session.id}`;
       byBrokerId.set(
         key,
-        toIssueDto(
-          broker || {
-            id: session.broker_id,
-            platform_name: null,
-            email: null,
-            subdomain: null,
-            custom_domain: session.requested_custom_domain,
-            domain_status: null,
-            domain_last_error: session.refund_reason,
-            domain_dns_attempts: 0,
-            domain_verify_attempts: 0,
-            domain_attempts: 0,
-            name_com_order_id: null,
-            render_domain_id: null,
-            domain_expires_at: null,
-            domain_provisioned_at: null,
-            package: session.package,
-            updated_at: session.updated_at,
-            created_at: session.created_at,
-          },
-          session,
-        ),
+        toIssueDto(broker || sessionOnlyBroker(session), session),
       );
     }
 
@@ -298,6 +309,142 @@ export const markDomainResolved = async (req, res, next) => {
     );
 
     res.json({ status: "success", data: toIssueDto(updated) });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/admin/domains/recheck
+ * Body: { brokerId?: string, sessionId?: string } — at least one.
+ *
+ * 1. Paid session flagged needs_review (or a legacy failed row with no refund
+ *    requested): confirm name.com owns the domain, then finish account
+ *    activation. Never buys and never refunds.
+ * 2. Broker with a custom domain: attach apex + www on Render if missing
+ *    (already added = success), then mark active when Render reports both
+ *    verified and the site answers over HTTPS. If Render is attached but not
+ *    verified, re-apply our name.com records. Anything still pending leaves
+ *    the broker on `verifying` with fresh attempts for domainMonitor.
+ */
+export const recheckDomain = async (req, res, next) => {
+  try {
+    const brokerIdParam = String(req.body?.brokerId ?? "").trim() || null;
+    const sessionIdParam = String(req.body?.sessionId ?? "").trim() || null;
+    if (!brokerIdParam && !sessionIdParam) {
+      return res.status(400).json({
+        status: "error",
+        error: "brokerId or sessionId is required",
+      });
+    }
+
+    let session = sessionIdParam
+      ? await paymentModel.findById(sessionIdParam)
+      : null;
+    if (sessionIdParam && !session) {
+      return res
+        .status(404)
+        .json({ status: "error", error: "Payment session not found" });
+    }
+
+    const brokerId = brokerIdParam || session?.broker_id || null;
+    let broker = brokerId
+      ? await brokerModel.findById(brokerId).catch(() => null)
+      : null;
+    if (brokerIdParam && !broker) {
+      return res
+        .status(404)
+        .json({ status: "error", error: "Broker not found" });
+    }
+
+    if (!session && broker) {
+      session = await paymentModel.findLatestDomainSessionForBroker(
+        broker.id,
+        broker.custom_domain,
+      );
+    }
+
+    const { actor, when } = logAdminAction(
+      "recheck",
+      req,
+      brokerId || "-",
+      session ? `session=${session.id}` : "",
+    );
+    const by = actor.email || actor.id;
+
+    if (
+      session &&
+      session.status === "completed" &&
+      session.refund_status === "none" &&
+      RESUMABLE_FULFILLMENT_STATUSES.includes(session.domain_fulfillment_status)
+    ) {
+      try {
+        session = await resumeOwnedDomainSession(session);
+      } catch (err) {
+        return res
+          .status(err?.status || 502)
+          .json({ status: "error", error: err?.message || String(err) });
+      }
+      broker = await brokerModel.findById(session.broker_id);
+    }
+
+    if (!broker) {
+      return res.status(409).json({
+        status: "error",
+        error:
+          "This payment has no broker account yet and is not awaiting review (it may still be processing).",
+      });
+    }
+    if (!broker.custom_domain) {
+      return res.status(400).json({
+        status: "error",
+        error: "Broker has no custom domain",
+      });
+    }
+
+    // An active domain is report-only: custom-domain routing requires
+    // `active`, so a transient failure must not take a live site offline.
+    const wasActive = broker.domain_status === "active";
+    let result;
+    try {
+      result = await recheckBrokerDomain(broker, {
+        attachIfMissing: !wasActive,
+      });
+      if (!result.active && !wasActive) {
+        let dnsNote = "";
+        if (!result.renderVerified) {
+          try {
+            await ensureDomainDns(broker.custom_domain);
+          } catch (dnsErr) {
+            dnsNote = `; DNS: ${dnsErr?.message || dnsErr}`;
+          }
+        }
+        const updated = await brokerModel.update(broker.id, {
+          domain_status: "verifying",
+          domain_verify_attempts: 0,
+          domain_last_error: `[admin re-check] by=${by} at=${when}: ${result.reason}${dnsNote}`,
+        });
+        result = { ...result, broker: updated };
+      }
+    } catch (err) {
+      const message = err?.message || String(err);
+      if (!wasActive) {
+        await brokerModel.update(broker.id, {
+          domain_status: "needs_review",
+          domain_last_error: `[admin re-check failed] by=${by} at=${when}: ${message}`,
+        });
+      }
+      return res.status(502).json({ status: "error", error: message });
+    }
+
+    res.json({
+      status: "success",
+      data: {
+        ...toIssueDto(result.broker, session),
+        active: result.active,
+        message: result.reason,
+      },
+    });
   } catch (error) {
     next(error);
   }

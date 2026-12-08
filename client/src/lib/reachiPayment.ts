@@ -67,12 +67,19 @@ export async function createDraftCheckoutSession(params: DraftCheckoutParams) {
   return data;
 }
 
+/**
+ * Custom-domain checkouts only: where the domain is after payment cleared.
+ * `attention` = paid and the domain is ours, but an admin has to finish setup.
+ */
+export type DomainPhase = "buying" | "connecting" | "active" | "attention";
+
 export interface PaymentStatusPayload {
   orderId: string;
   status:
     | "pending"
     | "processing"
     | "completed"
+    | "needs_attention"
     | "failed"
     | "expired"
     | "refunded";
@@ -82,6 +89,8 @@ export interface PaymentStatusPayload {
   subdomain: string | null;
   failureReason?: string | null;
   domainFulfillmentStatus?: string;
+  customDomain?: string | null;
+  domainPhase?: DomainPhase | null;
   session?: { access_token: string; refresh_token: string } | null;
 }
 

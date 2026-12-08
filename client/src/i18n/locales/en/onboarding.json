@@ -85,6 +85,23 @@
       "choosePlan": "Choose another plan",
       "maxSubdomain": "Continue with Max + subdomain"
     },
+    "domainStatus": {
+      "paymentConfirmed": "Payment confirmed",
+      "yourDomain": "your domain",
+      "accountReady": "Your platform is ready to use on its platform address in the meantime.",
+      "goToDashboard": "Go to my dashboard",
+      "checkAgain": "Check again",
+      "connecting": {
+        "heading": "Connecting your domain",
+        "description": "We're connecting {{domain}} to your platform. This usually takes a few minutes and can take up to an hour. You don't need to keep this page open.",
+        "noAccount": "We're still finishing your setup. Check again in a few minutes."
+      },
+      "attention": {
+        "heading": "Your domain needs a quick check",
+        "description": "{{domain}} is registered for you, but the automatic setup stopped before it finished. Our team has been notified and will complete it. You won't be charged again.",
+        "noAccount": "Your account will be ready as soon as our team finishes. Check again later, or sign in with the email you registered."
+      }
+    },
     "toasts": {
       "loadFailedTitle": "Couldn't load your order",
       "loadFailedDescription": "Please try again.",

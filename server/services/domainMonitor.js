@@ -5,7 +5,6 @@ import {
   DOMAIN_FULFILLMENT_STUCK_MS,
   DOMAIN_MONITOR_INTERVAL_MS,
 } from "../config/billing.js";
-import { getCustomDomain, verifyCustomDomain } from "./renderClient.js";
 import {
   getDomain,
   listAccountDomains,
@@ -15,11 +14,10 @@ import {
   DNS_ATTEMPT_LIMIT,
   attachDomainOnRender,
   ensureDomainDns,
-  isRenderDomainReady,
-  wwwHostname,
 } from "./domainProvisioning.js";
 import { alertAdmins } from "./adminAlert.js";
 import { continueFulfillmentAfterOwned } from "./domainFulfillment.js";
+import { recheckBrokerDomain } from "./domainRecheck.js";
 import {
   handleRegistrationFailure,
   retrySessionRefund,
@@ -32,15 +30,16 @@ const VERIFY_ATTEMPT_LIMIT = 5;
  *   - dns_pending: retry DNS (domain_dns_attempts); on success attach → verifying
  *   - attaching: finish interrupted Render attach only (recorded attach
  *     failures already wrote needs_review and are not swept / not auto-retried)
- *   - verifying: ask Render whether apex + www are verified; only then → active
+ *   - verifying: recheckBrokerDomain — apex + www verified on Render and the
+ *     site answers over HTTPS; only then → active
  *   - paid sessions still pending/registering after 20m: GetDomain → continue
  *     DNS if we own it, else registration-failure refund. Never buys without
  *     the Phase 3 atomic claim.
  *   - refund_status requested|failed: retry the full-amount refund
  *
- * Render fields used for "ready / cert issued":
- *   GET custom-domain → verificationStatus === "verified" on BOTH apex and www.
- *   Official schema has no certificateStatus; Render issues TLS after verified.
+ * "Ready" = GET custom-domain → verificationStatus === "verified" on BOTH apex
+ * and www, plus a successful https://{domain}/api/health. Render's schema has
+ * no certificateStatus, so the HTTPS request is what proves the cert is live.
  *
  * @returns {{ activated: number, retried: number, needsReview: number, fulfillmentRecovered: number, refundsRetried: number }}
  */
@@ -285,43 +284,20 @@ async function retryDnsThenAttach(broker, domain, label) {
 
 async function checkVerification(broker, domain, label) {
   const attempts = Number(broker.domain_verify_attempts) || 0;
-  const apexKey = broker.render_domain_id || domain;
-  const wwwName = wwwHostname(domain);
 
-  const [apexPayload, wwwPayload] = await Promise.all([
-    getCustomDomain(apexKey),
-    getCustomDomain(wwwName),
-  ]);
-
-  const apexReady = isRenderDomainReady(apexPayload);
-  const wwwReady = isRenderDomainReady(wwwPayload);
-
-  if (apexReady && wwwReady) {
-    await brokerModel.update(broker.id, {
-      domain_status: "active",
-      domain_last_error: null,
-      domain_provisioned_at: new Date().toISOString(),
-    });
-    console.log(`${label} both apex and www verified → active`);
+  // Same readiness rule as the admin Re-check: Render verified (apex + www)
+  // and the site answering over HTTPS.
+  const result = await recheckBrokerDomain(broker);
+  if (result.active) {
+    console.log(`${label} Render verified + HTTPS ok → active`);
     return "activated";
   }
 
-  // Kick verify while still waiting (best-effort).
-  for (const target of [apexKey, wwwName]) {
-    try {
-      await verifyCustomDomain(target);
-    } catch {
-      /* ignore — monitor will re-check next sweep */
-    }
-  }
-
   const nextAttempts = attempts + 1;
-  const waitingFor = [!apexReady ? "apex" : null, !wwwReady ? "www" : null]
-    .filter(Boolean)
-    .join("+");
+  const waitingFor = result.reason;
 
   if (nextAttempts >= VERIFY_ATTEMPT_LIMIT) {
-    const reviewMessage = `Render custom domain still unverified after ${VERIFY_ATTEMPT_LIMIT} monitor attempts (waiting: ${waitingFor})`;
+    const reviewMessage = `Custom domain still not live after ${VERIFY_ATTEMPT_LIMIT} monitor attempts (${waitingFor})`;
     await brokerModel.update(broker.id, {
       domain_verify_attempts: nextAttempts,
       domain_status: "needs_review",
@@ -335,7 +311,7 @@ async function checkVerification(broker, domain, label) {
 
   await brokerModel.update(broker.id, {
     domain_verify_attempts: nextAttempts,
-    domain_last_error: `Render custom domain not verified yet (waiting: ${waitingFor})`,
+    domain_last_error: `Custom domain not live yet (${waitingFor})`,
   });
   return "retried";
 }

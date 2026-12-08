@@ -42,14 +42,16 @@ export function unwrapCustomDomain(payload) {
   return payload.customDomain ?? payload;
 }
 
-function isAlreadyAttachedError(res, body) {
+/**
+ * Render answers a duplicate add with 409, or a 400/422 whose message says
+ * the name is already added. Either way the follow-up GET on *our* service
+ * decides: a domain attached to some other service 404s there and still fails.
+ */
+export function isAlreadyAttachedError(res, body) {
   if (res.status === 409) return true;
+  if (res.status !== 400 && res.status !== 422) return false;
   const message = String(body?.message ?? "").toLowerCase();
-  return (
-    message.includes("already") ||
-    message.includes("exists") ||
-    message.includes("conflict")
-  );
+  return /already (exists|been added|added|attached|in use)/.test(message);
 }
 
 /**
