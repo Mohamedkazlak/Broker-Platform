@@ -5,47 +5,80 @@ import {
 import { getUsdToEgpRate } from "./exchangeRate.js";
 import {
   COMMON_CUSTOM_DOMAIN_TLDS,
+  CUSTOM_DOMAIN_SERVICE_FEE_USD,
   FEATURED_CUSTOM_DOMAIN_TLD_LIMIT,
-  getDomainTld,
 } from "../config/domains.js";
+import { addMoney, multiplyMoney, roundMoney } from "../utils/money.js";
 
 const TLD_CATALOG_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 
 let catalogCache = null;
 let catalogCachedAt = 0;
 
+function isPositiveNumber(value) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
 /**
- * Convert name.com's USD wholesale price to EGP at the current rate.
- * No markup — straight conversion. EGP is rounded to the nearest pound;
- * USD is returned as name.com sent it.
- *
- * @param {number} priceUsd
- * @returns {Promise<{ priceUSD: number, priceEGP: number }>}
+ * @typedef {object} DomainQuote
+ * @property {number} wholesaleUSD  name.com's price, exactly as name.com sent
+ *   it. This alone is the purchasePrice ceiling; it never includes our fee.
+ * @property {number} serviceFeeUSD CUSTOM_DOMAIN_SERVICE_FEE_USD
+ * @property {number} totalUSD      wholesale + fee
+ * @property {number} usdToEgpRate  rate the EGP figure was computed with
+ * @property {number} priceEGP      what the client pays for the domain
  */
-export async function convertWholesaleUsd(priceUsd) {
-  const usdToEgp = await getUsdToEgpRate();
+
+/**
+ * The client price for a new custom domain:
+ *   priceEGP = (wholesale USD + service fee USD) × USD→EGP rate
+ * Every figure is rounded with roundMoney (2 dp, half up), and the EGP
+ * amount is computed from the rounded USD total and rounded rate, so the
+ * breakdown we show multiplies out to exactly what we charge.
+ *
+ * @param {number} wholesaleUSD
+ * @param {number} usdToEgpRate
+ * @returns {DomainQuote}
+ */
+export function priceCustomDomain(wholesaleUSD, usdToEgpRate) {
+  if (!isPositiveNumber(wholesaleUSD)) {
+    throw new Error(`Invalid wholesale domain price: ${String(wholesaleUSD)}`);
+  }
+  if (!isPositiveNumber(usdToEgpRate)) {
+    throw Object.assign(
+      new Error(`Invalid USD→EGP rate: ${String(usdToEgpRate)}`),
+      { status: 503, reason: "rateUnavailable" },
+    );
+  }
+
+  const serviceFeeUSD = roundMoney(CUSTOM_DOMAIN_SERVICE_FEE_USD);
+  const rate = roundMoney(usdToEgpRate);
+  const totalUSD = addMoney(wholesaleUSD, serviceFeeUSD);
+
   return {
-    priceUSD: priceUsd,
-    priceEGP: Math.round(priceUsd * usdToEgp),
+    wholesaleUSD,
+    serviceFeeUSD,
+    totalUSD,
+    usdToEgpRate: rate,
+    priceEGP: multiplyMoney(totalUSD, rate),
   };
 }
 
 /**
- * Live, no-markup wholesale quote for a custom domain: exactly what
- * name.com would charge us (USD), plus that amount converted to EGP.
+ * Live availability + wholesale price for one domain from name.com. No
+ * exchange rate involved — this is what the purchasePrice ceiling and the
+ * post-payment re-check use.
  *
- * Availability and price both come from the same name.com call, so this
- * never issues two requests for one domain. Deliberately never falls back
- * to a guessed/flat price on failure. Premium domains are refused.
+ * Deliberately never falls back to a guessed/flat price on failure. Premium
+ * domains are refused.
  *
  * @param {string} domain e.g. "ahmed.com"
- * @returns {Promise<{ priceUSD: number, priceEGP: number }>}
+ * @returns {Promise<{ wholesaleUSD: number }>}
  * @throws with `.reason = "taken"` when name.com reports the domain isn't
  *   purchasable; `.reason = "premium"` when name.com marks it premium; a
- *   plain error otherwise (availability check failed, name.com didn't
- *   return a price, or the exchange rate lookup failed).
+ *   plain error otherwise (availability check failed or no price returned).
  */
-export async function getLiveDomainPrice(domain) {
+export async function getLiveWholesaleQuote(domain) {
   const { purchasable, premium, priceUsd } =
     await checkDomainAvailability(domain);
 
@@ -63,18 +96,29 @@ export async function getLiveDomainPrice(domain) {
     );
   }
 
-  if (
-    typeof priceUsd !== "number" ||
-    !Number.isFinite(priceUsd) ||
-    priceUsd <= 0
-  ) {
+  if (!isPositiveNumber(priceUsd)) {
     throw Object.assign(
       new Error(`name.com didn't return a purchase price for ${domain}`),
       { status: 502 },
     );
   }
 
-  return convertWholesaleUsd(priceUsd);
+  return { wholesaleUSD: priceUsd };
+}
+
+/**
+ * Live client quote for a custom domain: name.com wholesale + service fee,
+ * converted at the current USD→EGP rate.
+ *
+ * Availability and price both come from the same name.com call. Throws
+ * `.reason = "rateUnavailable"` when no fresh or cached rate exists.
+ *
+ * @param {string} domain
+ * @returns {Promise<DomainQuote>}
+ */
+export async function getLiveDomainPrice(domain) {
+  const { wholesaleUSD } = await getLiveWholesaleQuote(domain);
+  return priceCustomDomain(wholesaleUSD, await getUsdToEgpRate());
 }
 
 /**
@@ -113,29 +157,25 @@ export function findCatalogTld(domain, catalog) {
 
 async function loadFullTldCatalog() {
   const rows = await listTldRegistrationPrices();
-  const usdToEgp = await getUsdToEgpRate();
   const seen = new Set();
   const tlds = [];
 
   for (const row of rows) {
     if (seen.has(row.tld)) continue;
     seen.add(row.tld);
-    tlds.push({
-      tld: row.tld,
-      priceUSD: row.priceUsd,
-      priceEGP: Math.round(row.priceUsd * usdToEgp),
-    });
+    tlds.push({ tld: row.tld, wholesaleUSD: row.priceUsd });
   }
 
   return tlds;
 }
 
 /**
- * Every TLD name.com currently sells, with 1-year list prices. Cached so
- * getTldCatalog() can intersect with COMMON_CUSTOM_DOMAIN_TLDS without
- * re-paging name.com. Not sold directly — only the featured subset is.
+ * Every TLD name.com currently sells, with 1-year wholesale USD prices.
+ * Cached so getOfferedTlds() can intersect with COMMON_CUSTOM_DOMAIN_TLDS
+ * without re-paging name.com. Holds USD only: EGP is computed per request
+ * with the current rate, so the catalog can't drift from live quotes.
  *
- * @returns {Promise<Array<{ tld: string, priceUSD: number, priceEGP: number }>>}
+ * @returns {Promise<Array<{ tld: string, wholesaleUSD: number }>>}
  */
 export async function getFullTldCatalog() {
   const isStale = Date.now() - catalogCachedAt > TLD_CATALOG_TTL_MS;
@@ -162,14 +202,33 @@ export async function getFullTldCatalog() {
 }
 
 /**
- * The featured TLDs brokers see (up to FEATURED_CUSTOM_DOMAIN_TLD_LIMIT),
- * with 1-year list prices in USD and EGP from name.com. Source of truth for
- * what we sell.
+ * The featured TLDs we sell (up to FEATURED_CUSTOM_DOMAIN_TLD_LIMIT), with
+ * wholesale USD only. Needs no exchange rate, so domain validation keeps
+ * working when the rate API is down.
  *
- * @returns {Promise<Array<{ tld: string, priceUSD: number, priceEGP: number }>>}
+ * @returns {Promise<Array<{ tld: string, wholesaleUSD: number }>>}
+ */
+export async function getOfferedTlds() {
+  return toOfferedCatalog(await getFullTldCatalog());
+}
+
+async function priceTldRows(rows) {
+  if (rows.length === 0) return [];
+  const rate = await getUsdToEgpRate();
+  return rows.map((row) => ({
+    tld: row.tld,
+    ...priceCustomDomain(row.wholesaleUSD, rate),
+  }));
+}
+
+/**
+ * The featured TLDs brokers see, each priced like a live quote (wholesale +
+ * service fee, converted at the current rate).
+ *
+ * @returns {Promise<Array<{ tld: string } & DomainQuote>>}
  */
 export async function getTldCatalog() {
-  return toOfferedCatalog(await getFullTldCatalog());
+  return priceTldRows(await getOfferedTlds());
 }
 
 /**
@@ -181,7 +240,7 @@ export async function getTldCatalog() {
 export async function assertOfferedCustomDomainTld(domain) {
   let catalog;
   try {
-    catalog = await getTldCatalog();
+    catalog = await getOfferedTlds();
   } catch (error) {
     console.error("TLD catalog unavailable while validating domain:", error);
     throw Object.assign(
@@ -203,15 +262,15 @@ export async function assertOfferedCustomDomainTld(domain) {
  * matches first, then prefix.
  *
  * @param {string} query
- * @returns {Promise<Array<{ tld: string, priceUSD: number, priceEGP: number }>>}
+ * @returns {Promise<Array<{ tld: string } & DomainQuote>>}
  */
 export async function searchTldCatalog(query) {
   const needle = String(query ?? "")
     .trim()
     .toLowerCase()
     .replace(/^\.+/, "");
-  const offered = await getTldCatalog();
-  if (!needle) return offered;
+  const offered = await getOfferedTlds();
+  if (!needle) return priceTldRows(offered);
 
   const exact = [];
   const prefix = [];
@@ -221,37 +280,23 @@ export async function searchTldCatalog(query) {
     else if (row.tld.startsWith(needle)) prefix.push(row);
   }
 
-  return [...exact, ...prefix];
-}
-
-/**
- * List price for a domain's TLD from the featured catalog (non-premium).
- * Returns null when the TLD isn't offered.
- */
-export async function quoteTldListPrice(domain) {
-  const catalog = await getTldCatalog();
-  const tld = findCatalogTld(domain, catalog) ?? getDomainTld(domain);
-  const row = catalog.find((entry) => entry.tld === tld);
-  if (!row) return null;
-  return { priceUSD: row.priceUSD, priceEGP: row.priceEGP, tld: row.tld };
+  return priceTldRows([...exact, ...prefix]);
 }
 
 /**
  * Price a custom domain for an order. New registrations use the live
  * availability quote (and fail if the name isn't for sale). Domains the
  * broker already holds are a one-time purchase already paid — renewals and
- * plan-change checkouts charge 0 for the domain line.
+ * plan-change checkouts charge nothing for the domain, so there's no quote.
  *
  * @param {string} domain
  * @param {{ alreadyOwned?: boolean }} [options]
+ * @returns {Promise<DomainQuote | null>}
  */
 export async function quoteDomainForOrder(
   domain,
   { alreadyOwned = false } = {},
 ) {
-  if (alreadyOwned) {
-    return { priceUSD: null, priceEGP: 0 };
-  }
-
+  if (alreadyOwned) return null;
   return getLiveDomainPrice(domain);
 }

@@ -8,15 +8,19 @@ import {
   assertOfferedCustomDomainTld,
   getLiveDomainPrice,
 } from "./domainPricing.js";
+import { withDomainQuote } from "../utils/orderSummary.js";
 
 /**
- * Re-check availability, lock a USD ceiling + EGP line, and confirm no other
- * live payment_sessions hold (or brokers.custom_domain claim) for this name.
- * Call once at Reachi checkout creation for a new custom-domain purchase.
+ * Re-check availability, lock the domain quote (wholesale USD ceiling, fee,
+ * rate and EGP line), and confirm no other live payment_sessions hold (or
+ * brokers.custom_domain claim) for this name. Call once at Reachi checkout
+ * creation for a new custom-domain purchase. Throws
+ * `reason: "rateUnavailable"` when there's no usable exchange rate, which
+ * blocks the checkout.
  *
  * @param {string} domain
  * @param {{ excludeBrokerId?: string | null }} [options]
- * @returns {Promise<{ domain: string, priceUSD: number, priceEGP: number, holdExpiresAt: string }>}
+ * @returns {Promise<{ domain: string, quote: import("./domainPricing.js").DomainQuote, holdExpiresAt: string }>}
  */
 export async function lockCustomDomainForCheckout(
   domain,
@@ -48,8 +52,7 @@ export async function lockCustomDomainForCheckout(
 
   return {
     domain: normalized,
-    priceUSD: quote.priceUSD,
-    priceEGP: quote.priceEGP,
+    quote,
     holdExpiresAt: new Date(Date.now() + DOMAIN_HOLD_TTL_MS).toISOString(),
   };
 }
@@ -67,13 +70,25 @@ export function isNewCustomDomainPurchase(summary, domainAlreadyOwned) {
 }
 
 /**
- * Apply a locked domain quote onto an order summary (plan + domain EGP only).
+ * Apply a locked domain quote onto an order summary, so the summary, the
+ * gateway amount and the stored session all use the locked figures.
  */
 export function applyLockedDomainQuote(summary, lock) {
+  return withDomainQuote({ ...summary, customDomain: lock.domain }, lock.quote);
+}
+
+/**
+ * payment_sessions fields for a locked domain (all null without one).
+ * domainQuotedPriceUsd is name.com's wholesale price only — it is sent to
+ * name.com as the purchasePrice ceiling and must never include our fee.
+ * domainQuotedPriceEgp is the full domain amount charged, fee included.
+ */
+export function domainLockSessionFields(lock) {
   return {
-    ...summary,
-    customDomain: lock.domain,
-    domainPrice: lock.priceEGP,
-    total: summary.planPrice + lock.priceEGP,
+    domainQuotedPriceUsd: lock?.quote.wholesaleUSD ?? null,
+    domainQuotedPriceEgp: lock?.quote.priceEGP ?? null,
+    domainServiceFeeUsd: lock?.quote.serviceFeeUSD ?? null,
+    domainUsdEgpRate: lock?.quote.usdToEgpRate ?? null,
+    domainHoldExpiresAt: lock?.holdExpiresAt ?? null,
   };
 }

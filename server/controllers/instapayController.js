@@ -30,7 +30,7 @@ import {
   INSTAPAY_RECEIPT_BUCKET,
   INSTAPAY_RECEIPT_MAX_BYTES,
 } from "../config/instapay.js";
-import { getLiveDomainPrice } from "../services/domainPricing.js";
+import { getLiveWholesaleQuote } from "../services/domainPricing.js";
 import { provisionCustomDomain } from "../services/domainProvisioning.js";
 
 function decodeReceiptBase64(receipt) {
@@ -760,9 +760,10 @@ export const adminReviewSubmission = async (req, res, next) => {
       });
     }
 
-    // Buy + attach the custom domain in the background. We re-quote USD at
-    // name.com here (orders only persist the EGP total) so purchasePrice is a
-    // fresh ceiling — see getLiveDomainPrice. Skip when already provisioned.
+    // Buy + attach the custom domain in the background. We re-quote the
+    // wholesale USD at name.com here (orders only persist the EGP total) so
+    // purchasePrice is a fresh ceiling without our service fee — see
+    // getLiveWholesaleQuote. Skip when already provisioned.
     if (
       broker.domain_type === "custom" &&
       broker.custom_domain &&
@@ -770,9 +771,9 @@ export const adminReviewSubmission = async (req, res, next) => {
     ) {
       const domain = broker.custom_domain;
       const brokerId = broker.id;
-      getLiveDomainPrice(domain)
-        .then(({ priceUSD }) =>
-          provisionCustomDomain(brokerId, domain, priceUSD),
+      getLiveWholesaleQuote(domain)
+        .then(({ wholesaleUSD }) =>
+          provisionCustomDomain(brokerId, domain, wholesaleUSD),
         )
         .catch(async (err) => {
           console.error(

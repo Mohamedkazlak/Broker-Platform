@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import api from "@/lib/api";
+import { parseDomainQuote, type DomainQuote } from "@/lib/domainPricing";
 
 export type CustomDomainStatus =
   | "idle"
@@ -9,12 +10,8 @@ export type CustomDomainStatus =
   | "invalid"
   | "unsupportedTld"
   | "premium"
-  | "checkFailed";
-
-export type DomainPriceQuote = {
-  priceUSD: number;
-  priceEGP: number;
-};
+  | "checkFailed"
+  | "rateUnavailable";
 
 /**
  * Client-side mirror of the server's domain shape gate so obviously-invalid
@@ -25,23 +22,6 @@ const DOMAIN_PATTERN =
 
 const DEBOUNCE_MS = 450;
 
-function parseQuote(
-  data: {
-    priceUSD?: unknown;
-    priceEGP?: unknown;
-  } | null,
-): DomainPriceQuote | null {
-  if (
-    typeof data?.priceUSD === "number" &&
-    Number.isFinite(data.priceUSD) &&
-    typeof data?.priceEGP === "number" &&
-    Number.isFinite(data.priceEGP)
-  ) {
-    return { priceUSD: data.priceUSD, priceEGP: data.priceEGP };
-  }
-  return null;
-}
-
 /**
  * Live "is this custom domain available (and how much)?" check.
  *
@@ -51,19 +31,16 @@ function parseQuote(
  */
 export function useCustomDomainAvailability(rawDomain: string): {
   status: CustomDomainStatus;
-  price: number | null;
-  quote: DomainPriceQuote | null;
+  quote: DomainQuote | null;
 } {
   const [status, setStatus] = useState<CustomDomainStatus>("idle");
-  const [price, setPrice] = useState<number | null>(null);
-  const [quote, setQuote] = useState<DomainPriceQuote | null>(null);
+  const [quote, setQuote] = useState<DomainQuote | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     const normalized = (rawDomain ?? "").trim().toLowerCase();
 
     abortRef.current?.abort();
-    setPrice(null);
     setQuote(null);
 
     if (!normalized) {
@@ -90,13 +67,7 @@ export function useCustomDomainAvailability(rawDomain: string): {
 
         if (controller.signal.aborted) return;
 
-        const nextQuote = parseQuote(data);
-        setQuote(nextQuote);
-        if (nextQuote) {
-          setPrice(nextQuote.priceEGP);
-        } else if (typeof data?.price === "number") {
-          setPrice(data.price);
-        }
+        setQuote(data?.available ? parseDomainQuote(data) : null);
 
         if (data?.available) {
           setStatus("available");
@@ -104,7 +75,8 @@ export function useCustomDomainAvailability(rawDomain: string): {
           data?.reason === "invalid" ||
           data?.reason === "unsupportedTld" ||
           data?.reason === "premium" ||
-          data?.reason === "checkFailed"
+          data?.reason === "checkFailed" ||
+          data?.reason === "rateUnavailable"
         ) {
           setStatus(data.reason);
         } else {
@@ -122,5 +94,5 @@ export function useCustomDomainAvailability(rawDomain: string): {
     };
   }, [rawDomain]);
 
-  return { status, price, quote };
+  return { status, quote };
 }

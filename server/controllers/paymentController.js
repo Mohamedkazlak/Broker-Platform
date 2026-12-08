@@ -7,9 +7,13 @@ import {
 } from "../services/subscription.js";
 import {
   applyLockedDomainQuote,
+  domainLockSessionFields,
   isNewCustomDomainPurchase,
   lockCustomDomainForCheckout,
 } from "../services/domainCheckout.js";
+import { assertOfferedCustomDomainTld } from "../services/domainPricing.js";
+import { isValidCustomDomainFormat } from "../config/domains.js";
+import { sameMoney } from "../utils/money.js";
 import {
   buildOrderSummary,
   buildRegistrationOrderSummary,
@@ -167,13 +171,32 @@ export const checkout = async (req, res, next) => {
     }
   } catch (error) {
     if (error.status) {
-      return res
-        .status(error.status)
-        .json({ status: "error", error: error.message, reason: error.reason });
+      return res.status(error.status).json({
+        status: "error",
+        error: error.message,
+        reason: error.reason,
+        ...(error.summary ? { summary: error.summary } : {}),
+      });
     }
     next(error);
   }
 };
+
+/**
+ * The buyer confirms the total they were shown. If the server's locked total
+ * differs (name.com price or exchange rate moved since the summary loaded),
+ * refuse with the new summary instead of charging an amount they never saw.
+ * The server's figure is always the one charged — this only blocks.
+ */
+function assertExpectedTotal(expectedTotal, summary) {
+  if (expectedTotal === undefined || expectedTotal === null) return;
+  if (!sameMoney(expectedTotal, summary.total)) {
+    throw Object.assign(
+      new Error("The price changed. Please review the new total."),
+      { status: 409, reason: "priceChanged", summary },
+    );
+  }
+}
 
 async function checkoutForBroker(req, res, brokerId) {
   const broker = await brokerModel.findById(brokerId);
@@ -224,6 +247,7 @@ async function checkoutForBroker(req, res, brokerId) {
     });
     summary = applyLockedDomainQuote(summary, domainLock);
   }
+  assertExpectedTotal(req.body?.expectedTotal, summary);
 
   const orderId = `bp_${crypto.randomUUID()}`;
   const { token, hash } = createClaimToken();
@@ -240,9 +264,7 @@ async function checkoutForBroker(req, res, brokerId) {
     requestedDomainType: change?.domain_type ?? (domainLock ? "custom" : null),
     requestedSubdomain: change?.subdomain ?? null,
     requestedCustomDomain: domainLock?.domain ?? change?.custom_domain ?? null,
-    domainQuotedPriceUsd: domainLock?.priceUSD ?? null,
-    domainQuotedPriceEgp: domainLock?.priceEGP ?? null,
-    domainHoldExpiresAt: domainLock?.holdExpiresAt ?? null,
+    ...domainLockSessionFields(domainLock),
     domainFulfillmentStatus: domainLock ? "pending" : "none",
   });
 
@@ -284,6 +306,7 @@ async function checkoutForDraft(req, res) {
     packageCategory,
     domain,
     returnPath,
+    expectedTotal,
   } = req.body ?? {};
 
   assertRegistrationFormData(formData);
@@ -313,6 +336,7 @@ async function checkoutForDraft(req, res) {
     domainLock = await lockCustomDomainForCheckout(summary.customDomain);
     summary = applyLockedDomainQuote(summary, domainLock);
   }
+  assertExpectedTotal(expectedTotal, summary);
 
   const orderId = `bp_${crypto.randomUUID()}`;
   const { token, hash } = createClaimToken();
@@ -337,9 +361,7 @@ async function checkoutForDraft(req, res) {
     requestedDomainType: domainFields.domain_type,
     requestedSubdomain: domainFields.subdomain,
     requestedCustomDomain: domainLock?.domain ?? domainFields.custom_domain,
-    domainQuotedPriceUsd: domainLock?.priceUSD ?? null,
-    domainQuotedPriceEgp: domainLock?.priceEGP ?? null,
-    domainHoldExpiresAt: domainLock?.holdExpiresAt ?? null,
+    ...domainLockSessionFields(domainLock),
     domainFulfillmentStatus: domainLock ? "pending" : "none",
   });
 
@@ -412,6 +434,62 @@ function buildLineItems(summary) {
   }
   return items;
 }
+
+/**
+ * GET /api/payments/quote?package=&domainType=&customDomain=
+ * Public order summary for the signup draft (no account yet), priced on the
+ * server exactly like checkout: plan price + live domain quote (wholesale +
+ * service fee at the current rate). Signed-in brokers use
+ * GET /api/brokers/:id/order-summary instead.
+ */
+export const getCheckoutQuote = async (req, res, next) => {
+  try {
+    const pkg = String(req.query.package ?? "");
+    const plan = PLANS_BY_ID[pkg];
+    if (!plan || pkg === "free") {
+      return res
+        .status(400)
+        .json({ status: "error", error: "This plan doesn't require payment" });
+    }
+
+    const domainType =
+      req.query.domainType === "custom" ? "custom" : "subdomain";
+    const customDomain = String(req.query.customDomain ?? "")
+      .trim()
+      .toLowerCase();
+
+    if (domainType === "custom") {
+      if (!plan.customDomain) {
+        return res.status(400).json({
+          status: "error",
+          error: "Custom domains are not available on this plan",
+          reason: "planNotEligible",
+        });
+      }
+      if (!isValidCustomDomainFormat(customDomain)) {
+        return res.status(400).json({
+          status: "error",
+          error: "Enter a valid custom domain",
+          reason: "invalid",
+        });
+      }
+      await assertOfferedCustomDomainTld(customDomain);
+    }
+
+    const summary = await buildRegistrationOrderSummary(pkg, {
+      domain_type: domainType,
+      custom_domain: domainType === "custom" ? customDomain : null,
+    });
+    res.json({ status: "success", summary });
+  } catch (error) {
+    if (error.status) {
+      return res
+        .status(error.status)
+        .json({ status: "error", error: error.message, reason: error.reason });
+    }
+    next(error);
+  }
+};
 
 /**
  * GET /api/payments/status?token=...
@@ -551,7 +629,7 @@ export const handleWebhook = async (req, res) => {
     }
 
     if (event === "payment.completed") {
-      if (Number(amount) !== Number(session.amount)) {
+      if (!sameMoney(amount, session.amount)) {
         console.error("Reachi webhook amount mismatch:", {
           session_id,
           expected: session.amount,

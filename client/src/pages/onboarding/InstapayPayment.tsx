@@ -20,6 +20,7 @@ import {
 } from "@/lib/postPayment";
 import { INSTAPAY_ACCOUNT } from "@/lib/instapay";
 import api from "@/lib/api";
+import { formatMoney } from "@/lib/domainPricing";
 
 export default function InstapayPayment() {
   const navigate = useNavigate();
@@ -58,24 +59,17 @@ export default function InstapayPayment() {
             return;
           }
 
-          const plansRes = await api.get("/plans");
-          const plan = (plansRes.data?.plans ?? []).find(
-            (p: { id: string; price: number }) => p.id === draft.package,
-          );
-          let domainPrice = 0;
-          if (
-            draft.domain.domain_type === "custom" &&
-            draft.domain.custom_domain
-          ) {
-            const { data } = await api.get("/domains/check-custom", {
-              params: { domain: draft.domain.custom_domain },
-            });
-            domainPrice = typeof data?.price === "number" ? data.price : 0;
-          }
+          const { data } = await api.get("/payments/quote", {
+            params: {
+              package: draft.package,
+              domainType: draft.domain.domain_type,
+              customDomain: draft.domain.custom_domain,
+            },
+          });
           if (!active) return;
-          const total = (plan?.price ?? 0) + domainPrice;
+          const total = data?.summary?.total ?? 0;
           setAmountLabel(
-            t("payment.amount", { amount: total.toLocaleString() }),
+            t("payment.amount", { amount: formatMoney(total) }),
           );
           setChecking(false);
           return;
@@ -91,7 +85,7 @@ export default function InstapayPayment() {
         });
         if (!active) return;
         const total = data?.summary?.total ?? 0;
-        setAmountLabel(t("payment.amount", { amount: total.toLocaleString() }));
+        setAmountLabel(t("payment.amount", { amount: formatMoney(total) }));
         setChecking(false);
       } catch (err) {
         console.error("Error loading Instapay order:", err);

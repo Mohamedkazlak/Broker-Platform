@@ -9,6 +9,8 @@
 
 const RATE_API_URL = "https://open.er-api.com/v6/latest/USD";
 const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
+// Past this, a cached rate is no longer "the current rate" and pricing stops.
+const MAX_CACHED_RATE_AGE_MS = 24 * 60 * 60 * 1000;
 
 let cachedRate = null;
 let cachedAt = 0;
@@ -39,11 +41,11 @@ async function fetchUsdToEgpRate() {
  * The current USD→EGP rate, refreshing the cache if it's missing or older
  * than an hour.
  *
- * If a refresh fails but we already have a (stale) cached rate, that stale
- * rate is returned rather than failing outright — a temporary blip in the
- * rate API shouldn't take down domain pricing. Only when there has never been
- * a successful fetch does this throw, so callers never silently fall back to
- * a guessed rate.
+ * If a refresh fails but we have a cached rate under 24 hours old, that rate
+ * is returned rather than failing outright — a temporary blip in the rate API
+ * shouldn't take down domain pricing. With no usable rate this throws
+ * (`reason: "rateUnavailable"`), which blocks domain quotes and checkout:
+ * callers never fall back to a guessed rate.
  *
  * @returns {Promise<number>}
  */
@@ -60,7 +62,10 @@ export async function getUsdToEgpRate() {
     cachedAt = Date.now();
     return cachedRate;
   } catch (error) {
-    if (cachedRate !== null) {
+    if (
+      cachedRate !== null &&
+      Date.now() - cachedAt <= MAX_CACHED_RATE_AGE_MS
+    ) {
       console.error(
         "Failed to refresh USD→EGP exchange rate, serving stale cached value:",
         error,
@@ -70,7 +75,7 @@ export async function getUsdToEgpRate() {
 
     throw Object.assign(
       new Error(`Unable to fetch USD→EGP exchange rate: ${error.message}`),
-      { status: 502 },
+      { status: 503, reason: "rateUnavailable" },
     );
   }
 }

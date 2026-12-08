@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import api from "@/lib/api";
-import type { DomainPriceQuote } from "./useCustomDomainAvailability";
+import { parseDomainQuote, type DomainQuote } from "@/lib/domainPricing";
 
-export type TldListQuote = DomainPriceQuote & {
+export type TldListQuote = DomainQuote & {
   tld: string;
 };
 
@@ -10,13 +10,12 @@ const SEARCH_DEBOUNCE_MS = 300;
 
 function parseTldRows(rows: unknown): TldListQuote[] {
   if (!Array.isArray(rows)) return [];
-  return rows.filter(
-    (row: TldListQuote) =>
-      typeof row?.tld === "string" &&
-      row.tld.length > 0 &&
-      typeof row.priceUSD === "number" &&
-      typeof row.priceEGP === "number",
-  );
+  return rows.flatMap((row) => {
+    const quote = parseDomainQuote(row);
+    return quote && typeof row?.tld === "string" && row.tld.length > 0
+      ? [{ tld: row.tld, ...quote }]
+      : [];
+  });
 }
 
 /**

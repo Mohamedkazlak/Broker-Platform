@@ -1,15 +1,20 @@
 import { PLANS_BY_ID } from "../config/plans.js";
 import { DOMAIN_CURRENCY } from "../config/domains.js";
 import { quoteDomainForOrder } from "../services/domainPricing.js";
+import { addMoney } from "./money.js";
 
 /**
  * Compute an order total from server-side config only: the plan price plus
- * the custom-domain fee (live name.com quote for a new registration, or 0
- * when the broker already owns the name). Never trusts client input.
+ * the custom-domain price (live name.com quote + service fee for a new
+ * registration, or nothing when the broker already owns the name). Never
+ * trusts client input.
  *
  * Takes a broker-shaped object, so it works both for a broker row as it stands
  * and for a hypothetical one (a requested plan change) built by spreading the
  * requested package / domain over the current row.
+ *
+ * `domainQuote` is the full breakdown (wholesale USD, service fee, rate, EGP)
+ * the checkout summary shows; null when no domain is being bought.
  *
  * @param {object} order
  * @param {{ domainAlreadyOwned?: boolean }} [options]
@@ -18,24 +23,36 @@ export async function buildOrderSummary(order, { domainAlreadyOwned = false } = 
   const plan = PLANS_BY_ID[order.package] ?? null;
   const planPrice = plan?.price ?? 0;
   const isCustom = order.domain_type === "custom" && !!order.custom_domain;
-  let domainPrice = 0;
+  const domainQuote = isCustom
+    ? await quoteDomainForOrder(order.custom_domain, {
+        alreadyOwned: domainAlreadyOwned,
+      })
+    : null;
 
-  if (isCustom) {
-    const quote = await quoteDomainForOrder(order.custom_domain, {
-      alreadyOwned: domainAlreadyOwned,
-    });
-    domainPrice = quote.priceEGP;
-  }
+  return withDomainQuote(
+    {
+      package: order.package,
+      planName: plan?.name ?? order.package,
+      planPrice,
+      currency: plan?.currency ?? DOMAIN_CURRENCY,
+      domainType: order.domain_type,
+      customDomain: isCustom ? order.custom_domain : null,
+    },
+    domainQuote,
+  );
+}
 
+/**
+ * Set the domain line and total on a summary from a domain quote (or none).
+ * The only place an order total is computed.
+ */
+export function withDomainQuote(summary, domainQuote) {
+  const domainPrice = domainQuote?.priceEGP ?? 0;
   return {
-    package: order.package,
-    planName: plan?.name ?? order.package,
-    planPrice,
-    currency: plan?.currency ?? DOMAIN_CURRENCY,
-    domainType: order.domain_type,
-    customDomain: isCustom ? order.custom_domain : null,
+    ...summary,
     domainPrice,
-    total: planPrice + domainPrice,
+    domainQuote: domainQuote ?? null,
+    total: addMoney(summary.planPrice, domainPrice),
   };
 }
 

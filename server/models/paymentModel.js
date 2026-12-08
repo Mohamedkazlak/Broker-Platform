@@ -1,7 +1,7 @@
 import { supabaseAdmin } from "../config/supabase.js";
 
 const COLUMNS =
-  "id, order_id, session_id, broker_id, package, package_category, amount, currency, status, registration_payload, claim_token_hash, requested_domain_type, requested_subdomain, requested_custom_domain, domain_quoted_price_usd, domain_quoted_price_egp, domain_hold_expires_at, domain_fulfillment_status, refund_status, refund_reason, refunded_at, broker_notified_at, transaction_id, pay_url, expires_at, completed_at, created_at, updated_at";
+  "id, order_id, session_id, broker_id, package, package_category, amount, currency, status, registration_payload, claim_token_hash, requested_domain_type, requested_subdomain, requested_custom_domain, domain_quoted_price_usd, domain_quoted_price_egp, domain_service_fee_usd, domain_usd_egp_rate, domain_hold_expires_at, domain_fulfillment_status, refund_status, refund_reason, refunded_at, broker_notified_at, transaction_id, pay_url, expires_at, completed_at, created_at, updated_at";
 
 const DOMAIN_HELD_MESSAGE =
   "Someone else is buying this domain right now, try again in a few minutes";
@@ -25,6 +25,8 @@ export const paymentModel = {
         requested_custom_domain: row.requestedCustomDomain ?? null,
         domain_quoted_price_usd: row.domainQuotedPriceUsd ?? null,
         domain_quoted_price_egp: row.domainQuotedPriceEgp ?? null,
+        domain_service_fee_usd: row.domainServiceFeeUsd ?? null,
+        domain_usd_egp_rate: row.domainUsdEgpRate ?? null,
         domain_hold_expires_at: row.domainHoldExpiresAt ?? null,
         domain_fulfillment_status: row.domainFulfillmentStatus ?? "none",
         refund_status: row.refundStatus ?? "none",

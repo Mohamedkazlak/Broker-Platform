@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import { isAxiosError } from "axios";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -49,16 +50,18 @@ import {
   type DomainPhase,
   type PaymentStatusPayload,
 } from "@/lib/reachiPayment";
+import {
+  formatMoney,
+  parseOrderSummary,
+  type OrderSummary,
+} from "@/lib/domainPricing";
+import { DomainQuoteBreakdown } from "@/components/pricing/DomainQuoteBreakdown";
 
-interface OrderSummary {
-  package: string;
-  planName: string;
-  planPrice: number;
-  currency: string;
-  domainType: string;
-  customDomain: string | null;
-  domainPrice: number;
-  total: number;
+function apiError(err: unknown): {
+  reason?: string;
+  summary?: unknown;
+} {
+  return isAxiosError(err) ? (err.response?.data ?? {}) : {};
 }
 
 type PaymentMethod = "card" | "instapay" | null;
@@ -425,41 +428,16 @@ export default function Payment() {
             return;
           }
 
-          const plansRes = await api.get("/plans");
-          const plans = plansRes.data?.plans ?? [];
-          const plan = plans.find(
-            (p: { id: string }) => p.id === draft.package,
-          );
-          if (!plan) {
-            navigate("/select-plan", { replace: true });
-            return;
-          }
-
-          let domainPrice = 0;
-          if (
-            draft.domain.domain_type === "custom" &&
-            draft.domain.custom_domain
-          ) {
-            const { data } = await api.get("/domains/check-custom", {
-              params: { domain: draft.domain.custom_domain },
-            });
-            domainPrice = typeof data?.price === "number" ? data.price : 0;
-          }
-
-          if (!active) return;
-          setSummary({
-            package: draft.package,
-            planName: plan.name,
-            planPrice: plan.price,
-            currency: plan.currency,
-            domainType: draft.domain.domain_type,
-            customDomain:
-              draft.domain.domain_type === "custom"
-                ? (draft.domain.custom_domain ?? null)
-                : null,
-            domainPrice,
-            total: plan.price + domainPrice,
+          // Priced on the server, exactly like the checkout that follows.
+          const { data } = await api.get("/payments/quote", {
+            params: {
+              package: draft.package,
+              domainType: draft.domain.domain_type,
+              customDomain: draft.domain.custom_domain,
+            },
           });
+          if (!active) return;
+          setSummary(parseOrderSummary(data?.summary));
           setIsLoading(false);
           return;
         }
@@ -511,7 +489,7 @@ export default function Payment() {
               : undefined,
         });
         if (!active) return;
-        const s: OrderSummary = data?.summary;
+        const s = parseOrderSummary(data?.summary);
         if (s?.package === "free") {
           navigate("/select-plan", { replace: true });
           return;
@@ -522,9 +500,14 @@ export default function Payment() {
       } catch (err) {
         console.error("Error loading order summary:", err);
         if (!active) return;
+        const rateUnavailable = apiError(err).reason === "rateUnavailable";
         toast({
-          title: t("payment.toasts.loadFailedTitle"),
-          description: t("payment.toasts.loadFailedDescription"),
+          title: rateUnavailable
+            ? t("payment.toasts.rateUnavailableTitle")
+            : t("payment.toasts.loadFailedTitle"),
+          description: rateUnavailable
+            ? t("payment.toasts.rateUnavailableDescription")
+            : t("payment.toasts.loadFailedDescription"),
           variant: "destructive",
         });
         setIsLoading(false);
@@ -551,7 +534,7 @@ export default function Payment() {
   ]);
 
   const amount = (value: number) =>
-    t("payment.amount", { amount: value.toLocaleString() });
+    t("payment.amount", { amount: formatMoney(value) });
 
   const goToDashboard = async () => {
     const sub = sessionStorage.getItem("broker_subdomain");
@@ -607,7 +590,7 @@ export default function Payment() {
   };
 
   const handleCheckout = async () => {
-    if (processing) return;
+    if (processing || !summary) return;
     setProcessing(true);
     setFailed(false);
 
@@ -629,10 +612,12 @@ export default function Payment() {
           packageCategory: draft.packageCategory,
           domain: draft.domain,
           returnPath,
+          expectedTotal: summary.total,
         }));
       } else {
         ({ payUrl, claimToken } = await createBrokerCheckoutSession(
           returnPath,
+          summary.total,
           isPlanChange && planChange
             ? planChangeRequestBody(planChange)
             : undefined,
@@ -648,11 +633,29 @@ export default function Payment() {
       window.location.href = payUrl;
     } catch (err) {
       console.error("Error starting checkout:", err);
-      toast({
-        title: t("payment.toasts.errorTitle"),
-        description: t("payment.toasts.errorDescription"),
-        variant: "destructive",
-      });
+      const { reason, summary: latest } = apiError(err);
+      const refreshed =
+        reason === "priceChanged" ? parseOrderSummary(latest) : null;
+      if (refreshed) {
+        // Nothing was charged: show the new figures and let them confirm.
+        setSummary(refreshed);
+        toast({
+          title: t("payment.toasts.priceChangedTitle"),
+          description: t("payment.toasts.priceChangedDescription"),
+        });
+      } else if (reason === "rateUnavailable") {
+        toast({
+          title: t("payment.toasts.rateUnavailableTitle"),
+          description: t("payment.toasts.rateUnavailableDescription"),
+          variant: "destructive",
+        });
+      } else {
+        toast({
+          title: t("payment.toasts.errorTitle"),
+          description: t("payment.toasts.errorDescription"),
+          variant: "destructive",
+        });
+      }
       setProcessing(false);
     }
   };
@@ -946,6 +949,32 @@ export default function Payment() {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
+            {summary.customDomain && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 text-muted-foreground">
+                    <Globe className="w-4 h-4" />
+                    <span>
+                      {t("payment.domainLine", {
+                        domain: summary.customDomain,
+                      })}
+                    </span>
+                  </span>
+                  {!summary.domainQuote && (
+                    <span className="font-medium tabular-nums">
+                      {amount(summary.domainPrice)}
+                    </span>
+                  )}
+                </div>
+                {summary.domainQuote && (
+                  <DomainQuoteBreakdown
+                    quote={summary.domainQuote}
+                    className="ps-6"
+                  />
+                )}
+              </div>
+            )}
+
             <div className="flex items-center justify-between">
               <span className="text-muted-foreground">
                 {t("payment.planLine", {
@@ -954,20 +983,10 @@ export default function Payment() {
                   }),
                 })}
               </span>
-              <span className="font-medium">{amount(summary.planPrice)}</span>
+              <span className="font-medium tabular-nums">
+                {amount(summary.planPrice)}
+              </span>
             </div>
-
-            {summary.customDomain && (
-              <div className="flex items-center justify-between">
-                <span className="flex items-center gap-1.5 text-muted-foreground">
-                  <Globe className="w-4 h-4" />
-                  {t("payment.domainLine", { domain: summary.customDomain })}
-                </span>
-                <span className="font-medium">
-                  {amount(summary.domainPrice)}
-                </span>
-              </div>
-            )}
 
             <div className="border-t pt-4 flex items-center justify-between">
               <span className="font-semibold">{t("payment.total")}</span>

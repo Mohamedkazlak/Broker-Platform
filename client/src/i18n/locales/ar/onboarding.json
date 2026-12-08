@@ -16,7 +16,7 @@
     },
     "custom": {
       "title": "اشترِ نطاقك الخاص",
-      "description": "اختر اسمًا ثم اختر امتدادًا. الأسعار أدناه مباشرة من name.com.",
+      "description": "اختر اسمًا ثم اختر امتدادًا. الأسعار أدناه هي أسعار name.com المباشرة مضافًا إليها رسوم الخدمة.",
       "reassurance": "نتولى عملية الشراء والإعداد نيابةً عنك.",
       "label": "اسم النطاق",
       "namePlaceholder": "yourname",
@@ -33,7 +33,8 @@
       "premium": "النطاقات المميزة غير متاحة — اختر اسمًا آخر",
       "checkFailed": "تعذّر التحقق من هذا النطاق الآن. حاول مرة أخرى.",
       "tldPrice": ".{{tld}} — {{price}} {{currency}}/سنة",
-      "currencyToggleAria": "عرض سعر النطاق بالدولار"
+      "currencyToggleAria": "عرض سعر النطاق بالدولار",
+      "rateUnavailable": "أسعار النطاقات غير متاحة لتعذّر تحميل سعر الصرف. حاول مرة أخرى بعد قليل."
     },
     "continue": "المتابعة إلى الدفع",
     "toasts": {
@@ -43,13 +44,22 @@
       "saveFailedDescription": "يرجى المحاولة مرة أخرى."
     }
   },
+  "domainPrice": {
+    "domain": "النطاق",
+    "serviceFee": "رسوم الخدمة",
+    "exchangeRate": "سعر الصرف",
+    "exchangeRateValue": "1 دولار = {{rate}} جنيه",
+    "domainTotal": "إجمالي النطاق",
+    "usd": "{{amount}} دولار",
+    "egp": "{{amount}} جنيه"
+  },
   "payment": {
     "heading": "أكمل عملية الدفع",
     "subheading": "راجع طلبك وأكّد لتفعيل منصتك.",
     "orderSummary": "ملخص الطلب",
-    "planLine": "{{name}}",
+    "planLine": "سعر الباقة ({{name}})",
     "domainLine": "نطاق مخصص ({{domain}})",
-    "total": "الإجمالي المستحق اليوم",
+    "total": "إجمالي المبلغ المدفوع",
     "amount": "{{amount}} جنيه",
     "chooseMethod": "اختر طريقة الدفع",
     "methods": {
@@ -106,7 +116,11 @@
       "loadFailedTitle": "تعذّر تحميل طلبك",
       "loadFailedDescription": "يرجى المحاولة مرة أخرى.",
       "errorTitle": "حدث خطأ ما",
-      "errorDescription": "يرجى المحاولة مرة أخرى."
+      "errorDescription": "يرجى المحاولة مرة أخرى.",
+      "priceChangedTitle": "تغيّر السعر",
+      "priceChangedDescription": "تغيّر سعر النطاق أو سعر الصرف. راجع الإجمالي الجديد ثم ادفع.",
+      "rateUnavailableTitle": "الأسعار غير متاحة الآن",
+      "rateUnavailableDescription": "تعذّر تحميل سعر الصرف، لذا لا يمكننا تسعير نطاقك. يرجى المحاولة مرة أخرى بعد قليل."
     },
     "success": {
       "title": "تم الدفع بنجاح",

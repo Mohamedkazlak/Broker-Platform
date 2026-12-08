@@ -16,7 +16,7 @@
     },
     "custom": {
       "title": "Buy your own domain",
-      "description": "Choose a name, then pick an extension. Prices below are live from name.com.",
+      "description": "Choose a name, then pick an extension. Prices below are live name.com prices plus our service fee.",
       "reassurance": "We handle the purchase and setup for you.",
       "label": "Domain name",
       "namePlaceholder": "yourname",
@@ -33,7 +33,8 @@
       "premium": "Premium domains aren't available — pick another name",
       "checkFailed": "Couldn't check this domain right now. Try again.",
       "tldPrice": ".{{tld}} — {{price}} {{currency}}/year",
-      "currencyToggleAria": "Show domain price in USD"
+      "currencyToggleAria": "Show domain price in USD",
+      "rateUnavailable": "Domain prices are unavailable because the exchange rate couldn't be loaded. Try again shortly."
     },
     "continue": "Continue to payment",
     "toasts": {
@@ -43,13 +44,22 @@
       "saveFailedDescription": "Please try again."
     }
   },
+  "domainPrice": {
+    "domain": "Domain",
+    "serviceFee": "Service fee",
+    "exchangeRate": "Exchange rate",
+    "exchangeRateValue": "1 USD = {{rate}} EGP",
+    "domainTotal": "Domain total",
+    "usd": "{{amount}} USD",
+    "egp": "{{amount}} EGP"
+  },
   "payment": {
     "heading": "Complete your payment",
     "subheading": "Review your order and confirm to activate your platform.",
     "orderSummary": "Order summary",
-    "planLine": "{{name}}",
+    "planLine": "Plan price ({{name}})",
     "domainLine": "Custom domain ({{domain}})",
-    "total": "Total due today",
+    "total": "Total charged",
     "amount": "{{amount}} EGP",
     "chooseMethod": "Choose a payment method",
     "methods": {
@@ -106,7 +116,11 @@
       "loadFailedTitle": "Couldn't load your order",
       "loadFailedDescription": "Please try again.",
       "errorTitle": "Something went wrong",
-      "errorDescription": "Please try again."
+      "errorDescription": "Please try again.",
+      "priceChangedTitle": "The price changed",
+      "priceChangedDescription": "The domain price or exchange rate changed. Review the new total, then pay.",
+      "rateUnavailableTitle": "Prices are unavailable right now",
+      "rateUnavailableDescription": "We couldn't load the exchange rate, so we can't price your domain. Please try again shortly."
     },
     "success": {
       "title": "Payment Successful",

@@ -4,7 +4,7 @@ import { PLANS_BY_ID } from "../config/plans.js";
 import { applyPlanChange } from "./subscription.js";
 import {
   assertOfferedCustomDomainTld,
-  getLiveDomainPrice,
+  getLiveWholesaleQuote,
 } from "./domainPricing.js";
 import {
   expireDateFromRegistration,
@@ -155,6 +155,16 @@ export async function resumeOwnedDomainSession(session) {
   return registered;
 }
 
+/**
+ * The purchasePrice ceiling sent to name.com: the wholesale USD locked at
+ * checkout. Our service fee is part of domain_quoted_price_egp only and must
+ * never raise this. Null when the session has no usable ceiling.
+ */
+export function registrationCeilingUsd(session) {
+  const ceiling = Number(session?.domain_quoted_price_usd);
+  return Number.isFinite(ceiling) && ceiling > 0 ? ceiling : null;
+}
+
 async function runClaimedFulfillment(session, label) {
   const domain = sessionDomain(session);
   if (!domain) {
@@ -162,8 +172,8 @@ async function runClaimedFulfillment(session, label) {
     return;
   }
 
-  const ceiling = Number(session.domain_quoted_price_usd);
-  if (!Number.isFinite(ceiling) || ceiling <= 0) {
+  const ceiling = registrationCeilingUsd(session);
+  if (ceiling === null) {
     await handleRegistrationFailure(
       session,
       "missing or invalid domain_quoted_price_usd ceiling",
@@ -183,7 +193,7 @@ async function runClaimedFulfillment(session, label) {
 
     let live;
     try {
-      live = await getLiveDomainPrice(domain);
+      live = await getLiveWholesaleQuote(domain);
     } catch (err) {
       const reason =
         err?.reason === "taken"
@@ -195,10 +205,10 @@ async function runClaimedFulfillment(session, label) {
       return;
     }
 
-    if (live.priceUSD > ceiling) {
+    if (live.wholesaleUSD > ceiling) {
       await handleRegistrationFailure(
         session,
-        `price above ceiling (live ${live.priceUSD} USD > ${ceiling} USD)`,
+        `price above ceiling (live ${live.wholesaleUSD} USD > ${ceiling} USD)`,
       );
       return;
     }

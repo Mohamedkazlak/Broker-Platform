@@ -2,18 +2,17 @@
  * Custom-domain config.
  *
  * Availability and live wholesale pricing come from name.com — see
- * server/services/nameComClient.js and server/services/domainPricing.js
- * (USD wholesale + EGP conversion at the current exchange rate, no markup).
- * A domain is also "taken" if it already exists in brokers.custom_domain,
- * regardless of what the registrar says.
+ * server/services/nameComClient.js and server/services/domainPricing.js.
+ * Client price: (name.com wholesale USD + CUSTOM_DOMAIN_SERVICE_FEE_USD)
+ * × live USD→EGP rate. A domain is also "taken" if it already exists in
+ * brokers.custom_domain, regardless of what the registrar says.
  *
- * Source of truth for what brokers may buy: getTldCatalog() in
+ * Source of truth for what brokers may buy: getOfferedTlds() in
  * domainPricing.js — COMMON_CUSTOM_DOMAIN_TLDS in order ∩ name.com
  * registration prices, capped at FEATURED_CUSTOM_DOMAIN_TLD_LIMIT (50).
  * The preference list below may be longer; extras are only backups when
  * an earlier entry has no registration price. Off-list / full-catalog
- * TLDs are not sold. DOMAIN_TLD_PRICES / priceForDomain are the old flat
- * EGP table, kept only as a last-resort display fallback elsewhere.
+ * TLDs are not sold.
  */
 
 /**
@@ -32,6 +31,13 @@ export const PLATFORM_BASE_DOMAIN = (
 
 export const DOMAIN_CURRENCY = "EGP";
 
+/**
+ * Our fee on every new custom-domain registration, in USD, added to
+ * name.com's wholesale price before converting to EGP. Never part of the
+ * name.com purchasePrice ceiling (payment_sessions.domain_quoted_price_usd).
+ */
+export const CUSTOM_DOMAIN_SERVICE_FEE_USD = 0.5;
+
 /** How many featured TLDs brokers see and the server will sell. */
 export const FEATURED_CUSTOM_DOMAIN_TLD_LIMIT = 50;
 
@@ -42,7 +48,7 @@ export const FEATURED_CUSTOM_DOMAIN_TLD_LIMIT = 50;
 export const DOMAIN_HOLD_TTL_MS = 30 * 60 * 1000;
 
 /**
- * Preferred extensions, in picker order. getTldCatalog() keeps the first
+ * Preferred extensions, in picker order. getOfferedTlds() keeps the first
  * FEATURED_CUSTOM_DOMAIN_TLD_LIMIT that name.com currently sells.
  */
 export const COMMON_CUSTOM_DOMAIN_TLDS = [
@@ -124,16 +130,6 @@ export function isValidCustomDomainFormat(domain) {
   );
 }
 
-export const DOMAIN_TLD_PRICES = {
-  com: 350,
-  me: 400,
-  online: 250,
-  net: 300,
-  store: 500,
-};
-
-export const DEFAULT_DOMAIN_PRICE = 400;
-
 /** The domain's last label, lowercased. Prefer catalog matching for multi-part TLDs. */
 export function getDomainTld(domain) {
   return String(domain ?? "")
@@ -141,9 +137,4 @@ export function getDomainTld(domain) {
     .toLowerCase()
     .split(".")
     .pop();
-}
-
-/** Flat price lookup by the domain's last label. Last-resort fallback only. */
-export function priceForDomain(domain) {
-  return DOMAIN_TLD_PRICES[getDomainTld(domain)] ?? DEFAULT_DOMAIN_PRICE;
 }

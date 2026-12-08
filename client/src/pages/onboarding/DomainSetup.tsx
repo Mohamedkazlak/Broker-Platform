@@ -17,16 +17,19 @@ import { useAuth } from "@/contexts/AuthContext";
 import api from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { useSubdomainAvailability } from "@/hooks/useSubdomainAvailability";
-import {
-  useCustomDomainAvailability,
-  type DomainPriceQuote,
-} from "@/hooks/useCustomDomainAvailability";
+import { useCustomDomainAvailability } from "@/hooks/useCustomDomainAvailability";
 import {
   useTldCatalog,
   useTldSearch,
   type TldListQuote,
 } from "@/hooks/useTldCatalog";
 import { isPendingSubdomain } from "@/utils/subdomain";
+import {
+  formatMoney,
+  parseDomainQuote,
+  type DomainQuote,
+} from "@/lib/domainPricing";
+import { DomainQuoteBreakdown } from "@/components/pricing/DomainQuoteBreakdown";
 import {
   getOnboardingDraft,
   hasOnboardingDraft,
@@ -38,14 +41,9 @@ type DomainMode = "subdomain" | "custom";
 
 type DisplayCurrency = "EGP" | "USD";
 
-function formatQuotedPrice(amount: number, currency: DisplayCurrency) {
-  if (currency === "USD") {
-    return amount.toLocaleString(undefined, {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    });
-  }
-  return amount.toLocaleString();
+/** The toggle switches between the two totals the server quoted. */
+function quoteAmount(quote: DomainQuote, currency: DisplayCurrency) {
+  return currency === "USD" ? quote.totalUSD : quote.priceEGP;
 }
 
 export default function DomainSetup() {
@@ -66,7 +64,7 @@ export default function DomainSetup() {
   const [customTld, setCustomTld] = useState<string>("com");
   const [displayCurrency, setDisplayCurrency] =
     useState<DisplayCurrency>("EGP");
-  const [selectedQuote, setSelectedQuote] = useState<DomainPriceQuote | null>(
+  const [selectedQuote, setSelectedQuote] = useState<DomainQuote | null>(
     null,
   );
   const { tlds: tldCatalog, isLoading: tldCatalogLoading } =
@@ -220,9 +218,9 @@ export default function DomainSetup() {
   const { status: customStatus, quote: liveQuote } =
     useCustomDomainAvailability(mode === "custom" ? customDomain : "");
 
-  const catalogQuote = useMemo((): DomainPriceQuote | null => {
+  const catalogQuote = useMemo((): DomainQuote | null => {
     const row = tldCatalog.find((entry) => entry.tld === customTld);
-    return row ? { priceUSD: row.priceUSD, priceEGP: row.priceEGP } : null;
+    return row ? parseDomainQuote(row) : null;
   }, [customTld, tldCatalog]);
 
   const quotedPrice = liveQuote ?? catalogQuote ?? selectedQuote;
@@ -435,10 +433,7 @@ export default function DomainSetup() {
                       currency={displayCurrency}
                       onSelect={(row) => {
                         setCustomTld(row.tld);
-                        setSelectedQuote({
-                          priceUSD: row.priceUSD,
-                          priceEGP: row.priceEGP,
-                        });
+                        setSelectedQuote(parseDomainQuote(row));
                       }}
                     />
                   </div>
@@ -474,71 +469,78 @@ function DomainPriceLine({
   onCurrencyChange,
 }: {
   tld: string;
-  quote: DomainPriceQuote | null;
+  quote: DomainQuote | null;
   quoteLoading: boolean;
   currency: DisplayCurrency;
   onCurrencyChange: (currency: DisplayCurrency) => void;
 }) {
   const { t } = useTranslation("onboarding");
-  const amount =
-    quote == null ? null : currency === "USD" ? quote.priceUSD : quote.priceEGP;
+  const amount = quote == null ? null : quoteAmount(quote, currency);
 
   return (
-    <div className="flex items-center justify-between gap-3" dir="ltr">
-      <p className="text-sm font-medium text-foreground min-w-0">
-        {amount == null ? (
-          quoteLoading ? (
-            <span className="inline-flex items-center gap-1.5">
-              .{tld} —{" "}
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-muted-foreground" />
-              {` ${currency}/year`}
-            </span>
-          ) : tld ? (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-3" dir="ltr">
+        <p className="text-sm font-medium text-foreground min-w-0">
+          {amount == null ? (
+            quoteLoading ? (
+              <span className="inline-flex items-center gap-1.5">
+                .{tld} —{" "}
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-muted-foreground" />
+                {` ${currency}/year`}
+              </span>
+            ) : tld ? (
+              t("domainSetup.custom.tldPrice", {
+                tld,
+                price: "—",
+                currency,
+              })
+            ) : null
+          ) : (
             t("domainSetup.custom.tldPrice", {
               tld,
-              price: "—",
+              price: formatMoney(amount),
               currency,
             })
-          ) : null
-        ) : (
-          t("domainSetup.custom.tldPrice", {
-            tld,
-            price: formatQuotedPrice(amount, currency),
-            currency,
-          })
-        )}
-      </p>
-      <div className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
-        <button
-          type="button"
-          className={
-            currency === "EGP"
-              ? "font-medium text-foreground"
-              : "hover:text-foreground"
-          }
-          onClick={() => onCurrencyChange("EGP")}
-        >
-          EGP
-        </button>
-        <Switch
-          checked={currency === "USD"}
-          onCheckedChange={(checked) =>
-            onCurrencyChange(checked ? "USD" : "EGP")
-          }
-          aria-label={t("domainSetup.custom.currencyToggleAria")}
-        />
-        <button
-          type="button"
-          className={
-            currency === "USD"
-              ? "font-medium text-foreground"
-              : "hover:text-foreground"
-          }
-          onClick={() => onCurrencyChange("USD")}
-        >
-          USD
-        </button>
+          )}
+        </p>
+        <div className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+          <button
+            type="button"
+            className={
+              currency === "EGP"
+                ? "font-medium text-foreground"
+                : "hover:text-foreground"
+            }
+            onClick={() => onCurrencyChange("EGP")}
+          >
+            EGP
+          </button>
+          <Switch
+            checked={currency === "USD"}
+            onCheckedChange={(checked) =>
+              onCurrencyChange(checked ? "USD" : "EGP")
+            }
+            aria-label={t("domainSetup.custom.currencyToggleAria")}
+          />
+          <button
+            type="button"
+            className={
+              currency === "USD"
+                ? "font-medium text-foreground"
+                : "hover:text-foreground"
+            }
+            onClick={() => onCurrencyChange("USD")}
+          >
+            USD
+          </button>
+        </div>
       </div>
+      {quote && (
+        <DomainQuoteBreakdown
+          quote={quote}
+          className="rounded-md border bg-muted/30 px-3 py-2"
+        />
+      )}
     </div>
   );
 }
@@ -602,7 +604,8 @@ function CustomStatusLine({ status }: { status: string }) {
     status === "invalid" ||
     status === "unsupportedTld" ||
     status === "premium" ||
-    status === "checkFailed"
+    status === "checkFailed" ||
+    status === "rateUnavailable"
   ) {
     return (
       <p className="text-sm text-destructive">
@@ -662,7 +665,7 @@ function TldCatalogList({
       ) : (
         <ul className="max-h-72 overflow-y-auto rounded-md border divide-y">
           {rows.map((row) => {
-            const amount = currency === "USD" ? row.priceUSD : row.priceEGP;
+            const amount = quoteAmount(row, currency);
             const selected = row.tld === selectedTld;
             return (
               <li key={row.tld}>
@@ -682,7 +685,7 @@ function TldCatalogList({
                     className="tabular-nums text-muted-foreground"
                     dir="ltr"
                   >
-                    {formatQuotedPrice(amount, currency)} {currency}/year
+                    {formatMoney(amount)} {currency}/year
                   </span>
                 </button>
               </li>

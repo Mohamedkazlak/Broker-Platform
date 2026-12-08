@@ -144,6 +144,8 @@ export type Database = {
           domain_hold_expires_at: string | null;
           domain_quoted_price_egp: number | null;
           domain_quoted_price_usd: number | null;
+          domain_service_fee_usd: number | null;
+          domain_usd_egp_rate: number | null;
           expires_at: string | null;
           id: string;
           order_id: string;
@@ -174,6 +176,8 @@ export type Database = {
           domain_hold_expires_at?: string | null;
           domain_quoted_price_egp?: number | null;
           domain_quoted_price_usd?: number | null;
+          domain_service_fee_usd?: number | null;
+          domain_usd_egp_rate?: number | null;
           expires_at?: string | null;
           id?: string;
           order_id: string;
@@ -204,6 +208,8 @@ export type Database = {
           domain_hold_expires_at?: string | null;
           domain_quoted_price_egp?: number | null;
           domain_quoted_price_usd?: number | null;
+          domain_service_fee_usd?: number | null;
+          domain_usd_egp_rate?: number | null;
           expires_at?: string | null;
           id?: string;
           order_id?: string;

@@ -33,6 +33,8 @@ interface DraftCheckoutParams {
   packageCategory?: PackageCategory;
   domain: OnboardingDomainChoice;
   returnPath: string;
+  /** Total the buyer was shown; the server refuses (priceChanged) if its locked total differs. */
+  expectedTotal: number;
 }
 
 interface PlanChangeParams {
@@ -49,10 +51,12 @@ interface PlanChangeParams {
  */
 export async function createBrokerCheckoutSession(
   returnPath: string,
+  expectedTotal: number,
   planChange?: PlanChangeParams,
 ) {
   const { data } = await api.post<CheckoutResponse>("/payments/checkout", {
     returnPath,
+    expectedTotal,
     ...(planChange ?? {}),
   });
   return data;
