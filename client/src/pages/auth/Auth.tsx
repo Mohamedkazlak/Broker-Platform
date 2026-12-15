@@ -626,6 +626,17 @@ export default function Auth() {
               )}
             </div>
 
+            {!isSignUp && (
+              <div className="flex justify-end">
+                <Link
+                  to="/forgot-password"
+                  className="text-sm font-medium text-primary hover:underline"
+                >
+                  {t("signIn.forgotPassword")}
+                </Link>
+              </div>
+            )}
+
             {isSignUp && (
               <div className="space-y-2">
                 <Label htmlFor="confirmPassword">

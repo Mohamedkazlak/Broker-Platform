@@ -455,6 +455,61 @@ export const changePassword = async (req, res, next) => {
 };
 
 /**
+ * POST /api/auth/reset-password
+ * Authenticated with the recovery session from the email code.
+ * Checks the password rules, then sets the password on the auth user.
+ * Does not write brokers.password (that column stays a placeholder).
+ * The password is never logged.
+ */
+export const resetPassword = async (req, res, next) => {
+  try {
+    const result = validatePassword(req.body?.password);
+    if (!result.valid) {
+      return res.status(400).json({
+        status: "error",
+        error: PASSWORD_POLICY_MESSAGE,
+        errors: result.errors,
+      });
+    }
+
+    const { error } = await supabaseAdmin.auth.admin.updateUserById(
+      req.user.id,
+      { password: req.body.password },
+    );
+
+    if (error) {
+      console.error("Failed to reset password:", error.message);
+      return res.status(400).json({
+        status: "error",
+        error: "Could not update password",
+      });
+    }
+
+    // supabase-js 2.98 exposes auth.admin.signOut(jwt, scope). 'others' ends
+    // every session except the recovery session this request used. A failure
+    // here does not undo the password change.
+    try {
+      const { error: signOutError } = await supabaseAdmin.auth.admin.signOut(
+        req.accessToken,
+        "others",
+      );
+      if (signOutError) {
+        console.error("Failed to end other sessions:", signOutError.message);
+      }
+    } catch (signOutError) {
+      console.error(
+        "Failed to end other sessions:",
+        signOutError instanceof Error ? signOutError.message : "unknown error",
+      );
+    }
+
+    res.json({ status: "success" });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
  * POST /api/auth/login
  * Signs in a user and returns session tokens.
  */

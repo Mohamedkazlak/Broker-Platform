@@ -27,6 +27,7 @@ const About = lazy(() => import("./pages/public/About"));
 const Contact = lazy(() => import("./pages/public/Contact"));
 const Pricing = lazy(() => import("./pages/public/Pricing"));
 const Auth = lazy(() => import("./pages/auth/Auth"));
+const ForgotPassword = lazy(() => import("./pages/auth/ForgotPassword"));
 const Subscription = lazy(() => import("./pages/dashboard/Subscription"));
 const SelectPlan = lazy(() => import("./pages/onboarding/SelectPlan"));
 const DomainSetup = lazy(() => import("./pages/onboarding/DomainSetup"));
@@ -220,6 +221,10 @@ const App = ({ lang }: AppProps) => {
                             element={<RegisterOnMainHost lang={lang} />}
                           />
                           <Route path="/login" element={<Auth />} />
+                          <Route
+                            path="/forgot-password"
+                            element={<ForgotPassword />}
+                          />
                           <Route element={<OnboardingRoute />}>
                             <Route
                               path="/select-plan"
@@ -295,6 +300,10 @@ const App = ({ lang }: AppProps) => {
                           <Route path="contact" element={<Contact />} />
                           <Route path="register" element={<Auth />} />
                           <Route path="login" element={<Auth />} />
+                          <Route
+                            path="forgot-password"
+                            element={<ForgotPassword />}
+                          />
                           <Route
                             path="subscription"
                             element={<Subscription />}
