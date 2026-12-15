@@ -56,10 +56,13 @@ import {
   type OrderSummary,
 } from "@/lib/domainPricing";
 import { DomainQuoteBreakdown } from "@/components/pricing/DomainQuoteBreakdown";
+import { formatPasswordErrors } from "@/utils/passwordPolicy";
 
 function apiError(err: unknown): {
   reason?: string;
   summary?: unknown;
+  error?: string;
+  errors?: unknown;
 } {
   return isAxiosError(err) ? (err.response?.data ?? {}) : {};
 }
@@ -95,6 +98,7 @@ export default function Payment() {
   const { toast } = useToast();
   const { t, i18n } = useTranslation("onboarding");
   const { t: tPricing } = useTranslation("pricing");
+  const { t: tVal } = useTranslation("validation");
 
   const brokerId = profile?.broker_id;
   const isDraftFlow = !brokerId && hasOnboardingDraft();
@@ -632,11 +636,21 @@ export default function Payment() {
       // form, 3DS) happens on payment.reachi.ai.
       window.location.href = payUrl;
     } catch (err) {
-      console.error("Error starting checkout:", err);
-      const { reason, summary: latest } = apiError(err);
+      console.error(
+        "Error starting checkout:",
+        err instanceof Error ? err.message : "request failed",
+      );
+      const { reason, summary: latest, errors } = apiError(err);
+      const passwordMessage = formatPasswordErrors(tVal, errors);
       const refreshed =
         reason === "priceChanged" ? parseOrderSummary(latest) : null;
-      if (refreshed) {
+      if (passwordMessage) {
+        toast({
+          title: t("payment.toasts.errorTitle"),
+          description: passwordMessage,
+          variant: "destructive",
+        });
+      } else if (refreshed) {
         // Nothing was charged: show the new figures and let them confirm.
         setSummary(refreshed);
         toast({
@@ -701,8 +715,7 @@ export default function Payment() {
 
   if (domainScreen) {
     const isAttention = domainScreen.kind === "attention";
-    const domain =
-      domainScreen.domain || t("payment.domainStatus.yourDomain");
+    const domain = domainScreen.domain || t("payment.domainStatus.yourDomain");
     return (
       <div className="min-h-screen bg-background py-20 px-4">
         <div className="container mx-auto max-w-lg">

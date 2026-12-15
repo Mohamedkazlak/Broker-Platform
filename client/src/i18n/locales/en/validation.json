@@ -28,5 +28,18 @@
     "governorateRequired": "Governorate is required",
     "governorateInvalid": "Please select a valid governorate",
     "passwordMismatch": "Passwords don't match"
+  },
+  "password": {
+    "rules": {
+      "minLength": "At least 8 characters",
+      "uppercase": "At least 1 uppercase letter (A-Z)",
+      "special": "At least 1 special character"
+    },
+    "errors": {
+      "too_short": "Password must be at least 8 characters",
+      "no_uppercase": "Password must include at least one uppercase letter (A-Z)",
+      "no_special": "Password must include at least one special character",
+      "too_long": "Password must be at most 72 characters"
+    }
   }
 }

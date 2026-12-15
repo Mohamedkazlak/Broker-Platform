@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { isAxiosError } from "axios";
 import { Check, Loader2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { adminService, type InstapaySubmission } from "@/services/adminService";
+import { formatPasswordErrors } from "@/utils/passwordPolicy";
 
 export default function AdminPayments() {
   const { t, i18n } = useTranslation("admin");
   const { t: tPricing } = useTranslation("pricing");
+  const { t: tVal } = useTranslation("validation");
   const { toast } = useToast();
 
   const [rows, setRows] = useState<InstapaySubmission[]>([]);
@@ -75,10 +78,14 @@ export default function AdminPayments() {
       toast({ title: t("payments.approvedToast") });
       setRows((prev) => prev.filter((r) => r.id !== row.id));
       setPreview(null);
-    } catch {
+    } catch (err: unknown) {
+      const data = isAxiosError(err) ? err.response?.data : undefined;
       toast({
         title: t("payments.actionErrorTitle"),
-        description: t("payments.actionErrorDescription"),
+        description:
+          formatPasswordErrors(tVal, data?.errors) ||
+          data?.error ||
+          t("payments.actionErrorDescription"),
         variant: "destructive",
       });
     } finally {

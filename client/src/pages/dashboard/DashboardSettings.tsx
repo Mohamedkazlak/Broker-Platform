@@ -39,6 +39,14 @@ import {
 } from "@/components/settings/SocialMediaFields";
 import { AccountDetails } from "@/components/settings/AccountDetails";
 import {
+  PasswordChecklist,
+  PasswordPolicyErrors,
+} from "@/components/forms/PasswordChecklist";
+import {
+  formatPasswordErrors,
+  validatePassword,
+} from "@/utils/passwordPolicy";
+import {
   hasBrandingAccess,
   isPaidPlan,
   uploadBrokerBranding,
@@ -81,6 +89,7 @@ const DashboardSettings = () => {
   const { broker } = useBroker();
   const { t, i18n } = useTranslation("dashboard");
   const { t: tCommon } = useTranslation("common");
+  const { t: tVal } = useTranslation("validation");
 
   const fullNameParts = (profile?.full_name || "").split(" ");
 
@@ -136,6 +145,8 @@ const DashboardSettings = () => {
     new_password: "",
     confirm_password: "",
   });
+  const [passwordErrors, setPasswordErrors] = useState<string[]>([]);
+  const newPasswordValid = validatePassword(passwordForm.new_password).valid;
 
   const [brandingFiles, setBrandingFiles] = useState<BrandingFiles>({
     hero: null,
@@ -402,11 +413,9 @@ const DashboardSettings = () => {
   };
 
   const handleChangePassword = async () => {
-    if (passwordForm.new_password.length < 6) {
-      toast({
-        title: t("settings.toasts.passwordTooShort"),
-        variant: "destructive",
-      });
+    const policy = validatePassword(passwordForm.new_password);
+    if (!policy.valid) {
+      setPasswordErrors(policy.errors);
       return;
     }
     if (passwordForm.new_password !== passwordForm.confirm_password) {
@@ -419,17 +428,25 @@ const DashboardSettings = () => {
 
     setSavingPassword(true);
     try {
-      const { error } = await supabase.auth.updateUser({
+      await api.post("/auth/change-password", {
         password: passwordForm.new_password,
       });
-      if (error) throw error;
 
+      setPasswordErrors([]);
       setPasswordForm({ new_password: "", confirm_password: "" });
       toast({ title: t("settings.toasts.passwordUpdated") });
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const data = (
+        err as { response?: { data?: { error?: string; errors?: unknown } } }
+      ).response?.data;
+      const codes = Array.isArray(data?.errors) ? data.errors : [];
+      setPasswordErrors(codes.filter((code) => typeof code === "string"));
       toast({
         title: t("settings.toasts.errorPassword"),
-        description: err.message,
+        description:
+          formatPasswordErrors(tVal, data?.errors) ||
+          data?.error ||
+          (err instanceof Error ? err.message : undefined),
         variant: "destructive",
       });
     } finally {
@@ -761,13 +778,16 @@ const DashboardSettings = () => {
                 id="new_password"
                 type="password"
                 value={passwordForm.new_password}
-                onChange={(e) =>
+                onChange={(e) => {
+                  setPasswordErrors([]);
                   setPasswordForm((p) => ({
                     ...p,
                     new_password: e.target.value,
-                  }))
-                }
+                  }));
+                }}
               />
+              <PasswordChecklist password={passwordForm.new_password} />
+              <PasswordPolicyErrors errors={passwordErrors} />
             </div>
             <div className="space-y-2">
               <Label htmlFor="confirm_password">
@@ -786,7 +806,10 @@ const DashboardSettings = () => {
               />
             </div>
             <div className="flex justify-end">
-              <Button onClick={handleChangePassword} disabled={savingPassword}>
+              <Button
+                onClick={handleChangePassword}
+                disabled={savingPassword || !newPasswordValid}
+              >
                 <Lock className="h-4 w-4 me-2" />
                 {savingPassword
                   ? t("settings.updating")

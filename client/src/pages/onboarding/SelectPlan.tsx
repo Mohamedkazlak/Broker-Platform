@@ -33,6 +33,7 @@ import {
   type PackageCategory,
   type PlanId,
 } from "@/lib/plans";
+import { formatPasswordErrors } from "@/utils/passwordPolicy";
 
 const PANEL_ID = "select-plan-panel";
 
@@ -42,6 +43,7 @@ export default function SelectPlan() {
   const { profile, completeRegistration, signOut } = useAuth();
   const { toast } = useToast();
   const { t, i18n } = useTranslation("pricing");
+  const { t: tVal } = useTranslation("validation");
 
   const [plans, setPlans] = useState<ApiPlan[]>([]);
   const [isLoadingPlans, setIsLoadingPlans] = useState(true);
@@ -56,7 +58,8 @@ export default function SelectPlan() {
   const profileEmail = profile?.email?.trim().toLowerCase() ?? "";
   const draftBelongsToSomeoneElse =
     !!draft && !!profileEmail && draftEmail !== profileEmail;
-  const isDraftFlow = !!draft && (!profile?.broker_id || draftBelongsToSomeoneElse);
+  const isDraftFlow =
+    !!draft && (!profile?.broker_id || draftBelongsToSomeoneElse);
   const brokerId = draftBelongsToSomeoneElse ? undefined : profile?.broker_id;
 
   // Set when the broker arrived from the dashboard's plan grid, which has
@@ -165,7 +168,7 @@ export default function SelectPlan() {
 
       try {
         if (planId === "free") {
-          const { error, subdomain } = await completeRegistration({
+          const { error, subdomain, errors } = await completeRegistration({
             formData: currentDraft.formData,
             package: "free",
             packageCategory: category,
@@ -174,7 +177,7 @@ export default function SelectPlan() {
           if (error) {
             toast({
               title: t("subscription.toasts.errorTitle"),
-              description: error.message,
+              description: formatPasswordErrors(tVal, errors) || error.message,
               variant: "destructive",
             });
             setSelecting(null);

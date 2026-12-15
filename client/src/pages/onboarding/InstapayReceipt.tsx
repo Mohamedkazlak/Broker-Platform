@@ -24,12 +24,14 @@ import {
   saveInstapayClaimToken,
   validateInstapayReceiptFile,
 } from "@/lib/instapay";
+import { formatPasswordErrors } from "@/utils/passwordPolicy";
 
 export default function InstapayReceipt() {
   const navigate = useNavigate();
   const { profile, user } = useAuth();
   const { toast } = useToast();
   const { t, i18n } = useTranslation("onboarding");
+  const { t: tVal } = useTranslation("validation");
   const inputRef = useRef<HTMLInputElement>(null);
 
   const [searchParams] = useSearchParams();
@@ -169,14 +171,22 @@ export default function InstapayReceipt() {
       // Keep the local draft until approval so reject → retry still works.
       navigate("/payment/instapay/pending", { replace: true });
     } catch (err: unknown) {
-      console.error("Instapay receipt submit failed:", err);
+      console.error(
+        "Instapay receipt submit failed:",
+        err instanceof Error ? err.message : "request failed",
+      );
       const axiosErr = err as {
-        response?: { status?: number; data?: { error?: string } };
+        response?: {
+          status?: number;
+          data?: { error?: string; errors?: unknown };
+        };
       };
       toast({
         title: t("payment.toasts.errorTitle"),
         description:
-          axiosErr.response?.data?.error || t("instapay.receipt.submitFailed"),
+          formatPasswordErrors(tVal, axiosErr.response?.data?.errors) ||
+          axiosErr.response?.data?.error ||
+          t("instapay.receipt.submitFailed"),
         variant: "destructive",
       });
       setSubmitting(false);

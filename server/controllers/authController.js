@@ -5,6 +5,11 @@ import { profileModel } from "../models/profileModel.js";
 import { instapayModel } from "../models/instapayModel.js";
 import { isValidGovernorate } from "../constants/governorates.js";
 import { validateSubdomainFormat } from "../utils/subdomainValidator.js";
+import {
+  assertPasswordPolicy,
+  PASSWORD_POLICY_MESSAGE,
+  validatePassword,
+} from "../utils/passwordPolicy.js";
 import { generateDefaultSubdomain } from "../utils/subdomainGenerator.js";
 import { PLANS_BY_ID, resolvePackageCategory } from "../config/plans.js";
 import { isValidCustomDomainFormat } from "../config/domains.js";
@@ -158,7 +163,7 @@ export function assertRegistrationFormData(formData) {
 
   if (
     !email ||
-    !password ||
+    typeof password !== "string" ||
     !firstName ||
     !lastName ||
     !platformName ||
@@ -171,6 +176,9 @@ export function assertRegistrationFormData(formData) {
       { status: 400 },
     );
   }
+
+  // Reject before the caller encrypts the draft or creates the Supabase user.
+  assertPasswordPolicy(password);
 
   if (!isValidGovernorate(governorate)) {
     throw Object.assign(new Error("Invalid governorate"), { status: 400 });
@@ -404,8 +412,44 @@ export const completeRegistration = async (req, res, next) => {
         status: "error",
         error: error.message,
         reason: error.reason,
+        errors: error.errors,
       });
     }
+    next(error);
+  }
+};
+
+/**
+ * POST /api/auth/change-password
+ * Authenticated. Updates the signed-in user's Supabase password.
+ * Does not write brokers.password (that column stays a placeholder).
+ */
+export const changePassword = async (req, res, next) => {
+  try {
+    const result = validatePassword(req.body?.password);
+    if (!result.valid) {
+      return res.status(400).json({
+        status: "error",
+        error: PASSWORD_POLICY_MESSAGE,
+        errors: result.errors,
+      });
+    }
+
+    const { error } = await supabaseAdmin.auth.admin.updateUserById(
+      req.user.id,
+      { password: req.body.password },
+    );
+
+    if (error) {
+      console.error("Failed to update password:", error.message);
+      return res.status(400).json({
+        status: "error",
+        error: "Could not update password",
+      });
+    }
+
+    res.json({ status: "success" });
+  } catch (error) {
     next(error);
   }
 };

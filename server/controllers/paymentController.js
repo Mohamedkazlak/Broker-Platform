@@ -175,6 +175,7 @@ export const checkout = async (req, res, next) => {
         status: "error",
         error: error.message,
         reason: error.reason,
+        errors: error.errors,
         ...(error.summary ? { summary: error.summary } : {}),
       });
     }

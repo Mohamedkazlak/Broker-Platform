@@ -64,6 +64,7 @@ interface AuthContextType {
     error: Error | null;
     status?: number;
     reason?: string;
+    errors?: string[];
     subdomain?: string;
     brokerId?: string;
     redirect?: string;
@@ -312,6 +313,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           error: new Error(data.error || "Failed to complete registration"),
           status: response.status,
           reason: data.reason,
+          errors: Array.isArray(data.errors) ? data.errors : undefined,
         };
       }
 

@@ -232,9 +232,12 @@ export const submitReceipt = async (req, res, next) => {
     }
   } catch (error) {
     if (error.status) {
-      return res
-        .status(error.status)
-        .json({ status: "error", error: error.message, reason: error.reason });
+      return res.status(error.status).json({
+        status: "error",
+        error: error.message,
+        reason: error.reason,
+        errors: error.errors,
+      });
     }
     next(error);
   }
@@ -807,6 +810,7 @@ export const adminReviewSubmission = async (req, res, next) => {
         status: "error",
         error: error.message,
         reason: error.reason,
+        errors: error.errors,
       });
     }
     next(error);

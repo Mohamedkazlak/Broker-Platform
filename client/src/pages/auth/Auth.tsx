@@ -18,6 +18,8 @@ import { PhoneNumberInput } from "@/components/forms/PhoneNumberInput";
 import { LanguageSwitcher } from "@/components/common/LanguageSwitcher";
 import { isValidGovernorate } from "@/constants/governorates";
 import { isValidPhoneNumber } from "@/utils/phoneNumber";
+import { validatePassword } from "@/utils/passwordPolicy";
+import { PasswordChecklist } from "@/components/forms/PasswordChecklist";
 import {
   clearOnboardingDraft,
   getOnboardingDraft,
@@ -113,10 +115,16 @@ export default function Auth() {
             .string()
             .min(1, tVal("auth.emailRequired"))
             .email(tVal("auth.emailInvalid")),
-          password: z
-            .string()
-            .min(1, tVal("auth.passwordRequired"))
-            .min(6, tVal("auth.passwordMin")),
+          password: z.string().superRefine((value, ctx) => {
+            const { errors: codes } = validatePassword(value);
+            if (!codes.length) return;
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: codes
+                .map((code) => tVal(`password.errors.${code}`))
+                .join(" "),
+            });
+          }),
           confirmPassword: z
             .string()
             .min(1, tVal("auth.confirmPasswordRequired")),
@@ -298,6 +306,7 @@ export default function Auth() {
     }
   };
 
+  const signupPasswordValid = validatePassword(formData.password).valid;
   const requiredMark = <span className="text-destructive">*</span>;
 
   return (
@@ -609,8 +618,11 @@ export default function Auth() {
                 className={errors.password ? "border-destructive" : ""}
                 required
               />
+              {isSignUp && <PasswordChecklist password={formData.password} />}
               {errors.password && (
-                <p className="text-sm text-destructive">{errors.password}</p>
+                <p className="text-sm text-destructive text-start">
+                  {errors.password}
+                </p>
               )}
             </div>
 
@@ -642,7 +654,7 @@ export default function Auth() {
               variant="hero"
               size="lg"
               className="w-full"
-              disabled={isLoading}
+              disabled={isLoading || (isSignUp && !signupPasswordValid)}
             >
               {isLoading ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
