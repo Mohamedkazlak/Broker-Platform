@@ -96,4 +96,3 @@ gitleaks-report.json
 .env
 .env.*
 env
-!.env.example

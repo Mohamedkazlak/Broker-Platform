@@ -92,4 +92,4 @@ Previews of the platform UI in English and Arabic (RTL):
    ```
 
 > [!TIP]
-> Ensure you have a root `.env` configured (see `.env.example` for required variables: Supabase keys, server URL, etc.).
+> Ensure you have a root `.env` configured with the required variables (Supabase keys, server URL, and so on).
