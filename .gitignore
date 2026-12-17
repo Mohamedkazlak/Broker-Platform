@@ -92,3 +92,8 @@ supabase/.dump/
 server/migrations/
 PROJECT_REPORT.md
 gitleaks-report.json
+
+.env
+.env.*
+env
+!.env.example
