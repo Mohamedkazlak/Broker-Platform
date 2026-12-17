@@ -87,7 +87,9 @@ export async function uploadBrokerBranding(
     const { error } = await supabase
       .from("brokers")
       .update(updates)
-      .eq("id", brokerId);
+      .eq("id", brokerId)
+      .select("id")
+      .maybeSingle();
     if (error) throw error;
   }
 

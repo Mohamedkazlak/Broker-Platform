@@ -65,7 +65,7 @@ function createMediaId() {
 export default function DashboardAddProperty() {
   const { id: editId } = useParams();
   const isEdit = Boolean(editId);
-  const { isLoading } = useAuth();
+  const { isLoading, profile } = useAuth();
   const { toast } = useToast();
   const navigate = useNavigate();
   const { t } = useTranslation("dashboard");
@@ -416,6 +416,11 @@ export default function DashboardAddProperty() {
         );
       }
 
+      const brokerId = profile?.broker_id;
+      if (filesToUpload.length > 0 && !brokerId) {
+        throw new Error("Broker profile is missing");
+      }
+
       for (const item of mediaItems) {
         if (item.source === "url" && item.url) {
           if (item.mediaType === "image") finalImageUrls.push(item.url);
@@ -432,7 +437,7 @@ export default function DashboardAddProperty() {
         const fileName = `${form.property_code}-${prefix}-${Math.random()
           .toString(36)
           .substring(2, 9)}.${fileExt}`;
-        const filePath = `${fileName}`;
+        const filePath = `${brokerId}/${fileName}`;
 
         const { error: uploadError } = await supabase.storage
           .from("property-images")

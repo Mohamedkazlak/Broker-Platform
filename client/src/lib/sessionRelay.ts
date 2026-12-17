@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { BROKER_PUBLIC_COLUMNS } from "@/lib/broker";
 import {
   buildMainSiteUrl,
   getBrokerPublicOrigin,
@@ -24,7 +25,7 @@ async function resolveBrokerOrigin(subdomain: string): Promise<string> {
   try {
     const { data } = await supabase
       .from("brokers")
-      .select("*")
+      .select(BROKER_PUBLIC_COLUMNS)
       .eq("subdomain", subdomain)
       .maybeSingle();
     if (data) return getBrokerPublicOrigin(data as unknown as BrokerHostFields);

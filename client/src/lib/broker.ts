@@ -38,13 +38,18 @@ export function getSubdomainFromHost(): string | null {
   return getCurrentSubdomain();
 }
 
+// Columns granted to anon/authenticated and exposed by brokers_public.
+// select("*") fails once password, billing, and provisioning columns are revoked.
+export const BROKER_PUBLIC_COLUMNS =
+  "id, platform_name, subdomain, custom_domain, domain_status, is_active, email, phone_number, whatsapp_number, governorate, package, hero_background_url, platform_icon_url, social_facebook_url, social_instagram_url, social_whatsapp_url, social_tiktok_url";
+
 // Fetch broker by subdomain
 export async function getBrokerBySubdomain(
   subdomain: string,
 ): Promise<Broker | null> {
   const { data, error } = await supabase
     .from("brokers")
-    .select("*")
+    .select(BROKER_PUBLIC_COLUMNS)
     .eq("subdomain", subdomain)
     .maybeSingle();
 

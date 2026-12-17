@@ -42,10 +42,7 @@ import {
   PasswordChecklist,
   PasswordPolicyErrors,
 } from "@/components/forms/PasswordChecklist";
-import {
-  formatPasswordErrors,
-  validatePassword,
-} from "@/utils/passwordPolicy";
+import { formatPasswordErrors, validatePassword } from "@/utils/passwordPolicy";
 import {
   hasBrandingAccess,
   isPaidPlan,
@@ -216,7 +213,9 @@ const DashboardSettings = () => {
         const { error } = await supabase
           .from("profiles")
           .update({ full_name: fullName, email: personalForm.email })
-          .eq("id", user.id);
+          .eq("id", user.id)
+          .select("id, broker_id, email, full_name, phone_number")
+          .maybeSingle();
 
         if (error) throw error;
       }
@@ -230,7 +229,9 @@ const DashboardSettings = () => {
             governorate: personalForm.governorate,
             email: personalForm.email,
           })
-          .eq("id", broker.id);
+          .eq("id", broker.id)
+          .select("id")
+          .maybeSingle();
 
         if (error) throw error;
       }
