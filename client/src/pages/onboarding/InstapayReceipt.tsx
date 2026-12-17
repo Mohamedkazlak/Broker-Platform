@@ -14,6 +14,10 @@ import {
   planChangeRequestBody,
 } from "@/lib/planChange";
 import {
+  clearPendingCheckoutDomain,
+  getPendingCheckoutDomain,
+} from "@/lib/pendingCheckoutDomain";
+import {
   clearSubscriptionRenewal,
   isSubscriptionRenewal,
   markSubscriptionRenewal,
@@ -124,6 +128,16 @@ export default function InstapayReceipt() {
         body.domain = draft.domain;
       } else if (brokerId && planChange) {
         Object.assign(body, planChangeRequestBody(planChange));
+      } else if (brokerId) {
+        const pending = getPendingCheckoutDomain();
+        if (pending) {
+          const { data: brokerRes } = await api.get(`/brokers/${brokerId}`);
+          if (brokerRes?.data?.subscription_status === "active") {
+            clearPendingCheckoutDomain();
+          } else {
+            Object.assign(body, planChangeRequestBody(pending));
+          }
+        }
       }
 
       const { data } = await api.post("/instapay/submit-receipt", body);
@@ -141,6 +155,7 @@ export default function InstapayReceipt() {
       // Plan change or renewal: the payment waits for an admin, so hand them
       // back to the dashboard they already have — on the new subdomain when
       // the server moved them there already.
+      clearPendingCheckoutDomain();
       if (data?.planChange || isRenewal) {
         if (data?.planChange) clearPlanChangeDraft();
         if (isRenewal) clearSubscriptionRenewal();

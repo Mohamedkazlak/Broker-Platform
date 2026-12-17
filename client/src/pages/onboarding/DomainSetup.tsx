@@ -36,8 +36,23 @@ import {
   updateOnboardingDraft,
 } from "@/lib/onboardingDraft";
 import { getPlanChangeDraft, updatePlanChangeDraft } from "@/lib/planChange";
+import {
+  clearPendingCheckoutDomain,
+  savePendingCheckoutDomain,
+} from "@/lib/pendingCheckoutDomain";
+import type { PackageCategory, PlanId } from "@/lib/plans";
 
 type DomainMode = "subdomain" | "custom";
+
+function isPlanId(value: string | null): value is PlanId {
+  return (
+    value === "free" ||
+    value === "plus" ||
+    value === "pro" ||
+    value === "max" ||
+    value === "ultra"
+  );
+}
 
 type DisplayCurrency = "EGP" | "USD";
 
@@ -57,6 +72,8 @@ export default function DomainSetup() {
   const [mode, setMode] = useState<DomainMode>("subdomain");
   const [saving, setSaving] = useState(false);
   const [selectedPackage, setSelectedPackage] = useState<string | null>(null);
+  const [packageCategory, setPackageCategory] =
+    useState<PackageCategory | null>(null);
   const [canUseCustomDomain, setCanUseCustomDomain] = useState(false);
 
   const [subdomainValue, setSubdomainValue] = useState("");
@@ -64,9 +81,7 @@ export default function DomainSetup() {
   const [customTld, setCustomTld] = useState<string>("com");
   const [displayCurrency, setDisplayCurrency] =
     useState<DisplayCurrency>("EGP");
-  const [selectedQuote, setSelectedQuote] = useState<DomainQuote | null>(
-    null,
-  );
+  const [selectedQuote, setSelectedQuote] = useState<DomainQuote | null>(null);
   const { tlds: tldCatalog, isLoading: tldCatalogLoading } =
     useTldCatalog(canUseCustomDomain);
 
@@ -128,6 +143,13 @@ export default function DomainSetup() {
 
         // Capabilities follow the plan being bought, not the one being left.
         setSelectedPackage(planChange?.package ?? broker?.package ?? null);
+        const category =
+          planChange?.packageCategory ?? broker?.package_category ?? null;
+        setPackageCategory(
+          category === "personal" || category === "enterprise"
+            ? category
+            : null,
+        );
         setCurrentSubdomain(resolvedSubdomain);
 
         const chosen = planChange?.domain;
@@ -259,13 +281,31 @@ export default function DomainSetup() {
     // Plan change: the domain moves with the plan, so it stays in the draft
     // until the payment behind it is confirmed.
     if (isPlanChange) {
+      clearPendingCheckoutDomain();
       updatePlanChangeDraft({ domain: payload });
       navigate("/payment");
       return;
     }
 
     try {
-      await api.patch(`/brokers/${brokerId}`, payload);
+      if (mode === "subdomain") {
+        clearPendingCheckoutDomain();
+        await api.patch(`/brokers/${brokerId}`, {
+          subdomain: normalizedSubdomain,
+        });
+      } else if (isPlanId(selectedPackage)) {
+        // Name only. Payment asks the server to check it and price it.
+        savePendingCheckoutDomain({
+          package: selectedPackage,
+          ...(packageCategory ? { packageCategory } : {}),
+          domain: {
+            domain_type: "custom",
+            custom_domain: customDomain,
+          },
+        });
+      } else {
+        throw new Error("Missing plan");
+      }
       navigate("/payment");
     } catch (err) {
       console.error("Error saving domain:", err);

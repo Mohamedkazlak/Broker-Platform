@@ -39,6 +39,10 @@ import {
   planChangeSummaryParams,
   savePlanChangeDraft,
 } from "@/lib/planChange";
+import {
+  clearPendingCheckoutDomain,
+  getPendingCheckoutDomain,
+} from "@/lib/pendingCheckoutDomain";
 import { buildSubdomainRedirect } from "@/lib/sessionRelay";
 import {
   clearReachiClaimToken,
@@ -119,6 +123,11 @@ export default function Payment() {
   });
   const isPlanChange = !!brokerId && !!planChange;
   const isRenewal = !!brokerId && isSubscriptionRenewal();
+  // First checkout of a custom domain. Not an upgrade: payment re-checks the
+  // name and prices it. Dropped once the subscription is already active.
+  const [pendingDomain, setPendingDomain] = useState(() =>
+    isPlanChange || isRenewal ? null : getPendingCheckoutDomain(),
+  );
   // Captured at the moment payment clears, because that also clears the
   // renewal flag — the success screen still has to know where to send them.
   const [completedAsRenewal, setCompletedAsRenewal] = useState(false);
@@ -206,6 +215,7 @@ export default function Payment() {
       }
       clearOnboardingDraft();
       clearPlanChangeDraft();
+      clearPendingCheckoutDomain();
       clearReachiClaimToken();
       // Branding setup is a first-signup step. A plan change or a renewal of
       // a plan they already had goes straight back to the dashboard.
@@ -453,10 +463,19 @@ export default function Payment() {
 
         // Already paid for a custom domain that isn't live yet (e.g. opened
         // /payment on another tab or device): show its status, not the form.
+        // A first-checkout custom domain is quoted only while the subscription
+        // is still unpaid. The server checks the name and sets the price.
+        let quoteChoice = isPlanChange && planChange ? planChange : null;
         if (!isPlanChange && !isRenewal) {
           try {
             const { data: brokerRes } = await api.get(`/brokers/${brokerId}`);
             const b = brokerRes?.data;
+            if (b?.subscription_status === "active") {
+              clearPendingCheckoutDomain();
+              if (active) setPendingDomain(null);
+            } else if (pendingDomain) {
+              quoteChoice = pendingDomain;
+            }
             const domainStatus: string | null = b?.domain_status ?? null;
             if (
               b?.subscription_status === "active" &&
@@ -481,16 +500,16 @@ export default function Payment() {
             }
           } catch (brokerCheckErr) {
             console.error("Broker domain check failed:", brokerCheckErr);
+            if (pendingDomain) throw brokerCheckErr;
           }
         }
 
         // With a plan change in flight the quote is for the plan they're
         // moving to; the server re-validates and re-prices it either way.
         const { data } = await api.get(`/brokers/${brokerId}/order-summary`, {
-          params:
-            isPlanChange && planChange
-              ? planChangeSummaryParams(planChange)
-              : undefined,
+          params: quoteChoice
+            ? planChangeSummaryParams(quoteChoice)
+            : undefined,
         });
         if (!active) return;
         const s = parseOrderSummary(data?.summary);
@@ -526,6 +545,7 @@ export default function Payment() {
     isPlanChange,
     isRenewal,
     planChange,
+    pendingDomain,
     brokerId,
     paymentSuccess,
     confirming,
@@ -619,12 +639,16 @@ export default function Payment() {
           expectedTotal: summary.total,
         }));
       } else {
+        const checkoutChoice =
+          isPlanChange && planChange
+            ? planChange
+            : !isRenewal && pendingDomain
+              ? pendingDomain
+              : null;
         ({ payUrl, claimToken } = await createBrokerCheckoutSession(
           returnPath,
           summary.total,
-          isPlanChange && planChange
-            ? planChangeRequestBody(planChange)
-            : undefined,
+          checkoutChoice ? planChangeRequestBody(checkoutChoice) : undefined,
         ));
       }
 

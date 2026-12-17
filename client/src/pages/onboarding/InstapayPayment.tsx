@@ -15,6 +15,10 @@ import { useAuth } from "@/contexts/AuthContext";
 import { getOnboardingDraft, hasOnboardingDraft } from "@/lib/onboardingDraft";
 import { getPlanChangeDraft, planChangeSummaryParams } from "@/lib/planChange";
 import {
+  clearPendingCheckoutDomain,
+  getPendingCheckoutDomain,
+} from "@/lib/pendingCheckoutDomain";
+import {
   isSubscriptionRenewal,
   markSubscriptionRenewal,
 } from "@/lib/postPayment";
@@ -68,9 +72,7 @@ export default function InstapayPayment() {
           });
           if (!active) return;
           const total = data?.summary?.total ?? 0;
-          setAmountLabel(
-            t("payment.amount", { amount: formatMoney(total) }),
-          );
+          setAmountLabel(t("payment.amount", { amount: formatMoney(total) }));
           setChecking(false);
           return;
         }
@@ -80,8 +82,23 @@ export default function InstapayPayment() {
           return;
         }
 
+        let summaryParams = planChange
+          ? planChangeSummaryParams(planChange)
+          : undefined;
+        if (!summaryParams) {
+          const pending = getPendingCheckoutDomain();
+          if (pending) {
+            const { data: brokerRes } = await api.get(`/brokers/${brokerId}`);
+            if (brokerRes?.data?.subscription_status === "active") {
+              clearPendingCheckoutDomain();
+            } else {
+              summaryParams = planChangeSummaryParams(pending);
+            }
+          }
+        }
+
         const { data } = await api.get(`/brokers/${brokerId}/order-summary`, {
-          params: planChange ? planChangeSummaryParams(planChange) : undefined,
+          params: summaryParams,
         });
         if (!active) return;
         const total = data?.summary?.total ?? 0;

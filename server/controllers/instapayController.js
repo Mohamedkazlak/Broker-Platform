@@ -365,9 +365,10 @@ async function submitReceiptForBroker(req, res, brokerId) {
     subdomain,
     subdomainApplied,
     claimToken: token,
-    // Tells the client to send them back to their dashboard instead of the
-    // onboarding "waiting for approval" screen.
-    planChange: !!change,
+    // Same-plan domain choice (first checkout) is not an upgrade: the client
+    // stays on the waiting screen. A different package still returns them
+    // to the dashboard.
+    planChange: !!change?.changesPackage,
   });
 }
 

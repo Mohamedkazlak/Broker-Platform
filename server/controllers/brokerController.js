@@ -6,7 +6,6 @@ import {
   isPendingSubdomain,
 } from "../utils/subdomainGenerator.js";
 import { PLANS_BY_ID, resolvePackageCategory } from "../config/plans.js";
-import { isValidCustomDomainFormat } from "../config/domains.js";
 import {
   computeDaysUntilNextPayment,
   syncBrokerBillingState,
@@ -19,7 +18,11 @@ import { buildOrderSummary } from "../utils/orderSummary.js";
 import {
   hasSocialLinkUpdates,
   normalizeSocialUpdates,
+  SOCIAL_FIELDS,
 } from "../utils/socialLinks.js";
+
+/** Columns a broker may change on PATCH /api/brokers/:id. */
+const PROFILE_FIELDS = new Set(["platform_name", "subdomain", ...SOCIAL_FIELDS]);
 
 /**
  * GET /api/brokers/check-subdomain?subdomain=...
@@ -122,7 +125,9 @@ export const getById = async (req, res, next) => {
 
 /**
  * PATCH /api/brokers/:id
- * Authenticated — updates broker settings (only owner).
+ * Authenticated — owner only. Writes the profile fields the dashboard edits,
+ * and a subdomain after the existing plan / format / reserved / taken checks.
+ * Plan, billing, subscription, active status, and domain columns are refused.
  */
 export const update = async (req, res, next) => {
   try {
@@ -130,24 +135,42 @@ export const update = async (req, res, next) => {
       return res.status(403).json({ status: "error", error: "Access denied" });
     }
 
-    const {
-      id,
-      package: pkg,
-      package_category,
-      package_limit,
-      created_at,
-      ...safeUpdates
-    } = req.body;
+    const body =
+      req.body && typeof req.body === "object" && !Array.isArray(req.body)
+        ? req.body
+        : null;
+    if (!body) {
+      return res
+        .status(400)
+        .json({ status: "error", error: "Expected a JSON object" });
+    }
 
-    const needsPlanCheck =
-      safeUpdates.custom_domain !== undefined ||
-      safeUpdates.subdomain !== undefined ||
-      safeUpdates.hero_background_url !== undefined ||
-      safeUpdates.platform_icon_url !== undefined ||
-      hasSocialLinkUpdates(safeUpdates);
+    const rejected = Object.keys(body).filter(
+      (key) => !PROFILE_FIELDS.has(key),
+    );
+    if (rejected.length > 0) {
+      return res.status(400).json({
+        status: "error",
+        error: "Some fields cannot be updated here",
+        reason: "fieldNotAllowed",
+        fields: rejected,
+      });
+    }
 
+    const updates = {};
+    for (const key of PROFILE_FIELDS) {
+      if (body[key] !== undefined) updates[key] = body[key];
+    }
+    if (Object.keys(updates).length === 0) {
+      return res
+        .status(400)
+        .json({ status: "error", error: "No profile fields to update" });
+    }
+
+    const needsBroker =
+      updates.subdomain !== undefined || hasSocialLinkUpdates(updates);
     let broker = null;
-    if (needsPlanCheck) {
+    if (needsBroker) {
       broker = await brokerModel.findById(req.params.id);
       if (!broker) {
         return res
@@ -156,21 +179,8 @@ export const update = async (req, res, next) => {
       }
     }
 
-    // Free plan: standard subdomain only — no custom branding assets.
-    if (
-      broker?.package === "free" &&
-      (safeUpdates.hero_background_url !== undefined ||
-        safeUpdates.platform_icon_url !== undefined)
-    ) {
-      return res.status(400).json({
-        status: "error",
-        error: "Branding customization is not available on the Free plan",
-        reason: "planNotEligible",
-      });
-    }
-
     // Free plan: no social media storefront links.
-    if (broker?.package === "free" && hasSocialLinkUpdates(safeUpdates)) {
+    if (broker?.package === "free" && hasSocialLinkUpdates(updates)) {
       return res.status(400).json({
         status: "error",
         error: "Social media links are not available on the Free plan",
@@ -178,8 +188,8 @@ export const update = async (req, res, next) => {
       });
     }
 
-    if (hasSocialLinkUpdates(safeUpdates)) {
-      const normalized = normalizeSocialUpdates(safeUpdates);
+    if (hasSocialLinkUpdates(updates)) {
+      const normalized = normalizeSocialUpdates(updates);
       if (!normalized.ok) {
         return res.status(400).json({
           status: "error",
@@ -190,41 +200,8 @@ export const update = async (req, res, next) => {
       }
     }
 
-    if (safeUpdates.custom_domain !== undefined) {
-      const customDomain = String(safeUpdates.custom_domain ?? "")
-        .trim()
-        .toLowerCase();
-
-      if (!PLANS_BY_ID[broker.package]?.customDomain) {
-        return res.status(400).json({
-          status: "error",
-          error: "Custom domains are not available on this plan",
-          reason: "planNotEligible",
-        });
-      }
-
-      if (!isValidCustomDomainFormat(customDomain)) {
-        return res.status(400).json({
-          status: "error",
-          error: "Enter a valid custom domain",
-          reason: "invalid",
-        });
-      }
-
-      const taken = await brokerModel.findByCustomDomain(customDomain);
-      if (taken && taken.id !== req.params.id) {
-        return res.status(409).json({
-          status: "error",
-          error: "Custom domain already taken",
-          reason: "taken",
-        });
-      }
-
-      safeUpdates.custom_domain = customDomain;
-    }
-
-    if (safeUpdates.subdomain !== undefined) {
-      const result = validateSubdomainFormat(safeUpdates.subdomain);
+    if (updates.subdomain !== undefined) {
+      const result = validateSubdomainFormat(updates.subdomain);
       if (!result.valid) {
         return res.status(400).json({
           status: "error",
@@ -251,11 +228,12 @@ export const update = async (req, res, next) => {
         });
       }
 
-      safeUpdates.subdomain = result.normalized;
+      updates.subdomain = result.normalized;
     }
 
-    const data = await brokerModel.update(req.params.id, safeUpdates);
-    res.json({ status: "success", data });
+    const data = await brokerModel.update(req.params.id, updates);
+    const { password: _password, ...publicBroker } = data ?? {};
+    res.json({ status: "success", data: publicBroker });
   } catch (error) {
     next(error);
   }

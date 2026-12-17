@@ -22,6 +22,7 @@ import {
 } from "@/lib/onboardingDraft";
 import { isPostPaymentPending } from "@/lib/postPayment";
 import { clearPlanChangeDraft, savePlanChangeDraft } from "@/lib/planChange";
+import { clearPendingCheckoutDomain } from "@/lib/pendingCheckoutDomain";
 import { PlanCategoryTabs } from "@/components/pricing/PlanCategoryTabs";
 import {
   DEFAULT_PACKAGE_CATEGORY,
@@ -233,6 +234,7 @@ export default function SelectPlan() {
       // Upgrade / downgrade of a live subscription: nothing was written, so the
       // choice travels in a draft through domain setup and payment.
       if (planChange) {
+        clearPendingCheckoutDomain();
         savePlanChangeDraft({
           package: res.data?.package ?? planId,
           packageCategory: res.data?.packageCategory ?? category,
